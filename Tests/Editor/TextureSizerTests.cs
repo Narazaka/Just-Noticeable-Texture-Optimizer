@@ -188,6 +188,41 @@ ENDCG } } }"));
     }
 
     [Test]
+    public void Visible_mask_is_not_much_coarser_than_its_color()
+    {
+        var shader = Keep(ShaderUtil.CreateShaderAsset(@"Shader ""Hidden/JntoTestMask"" { Properties { _MainTex ("""", 2D) = """" {} _TestMask ("""", 2D) = """" {} _Strength ("""", Float) = 0 } SubShader { Pass { CGPROGRAM
+#pragma vertex vert_img
+#pragma fragment frag
+#include ""UnityCG.cginc""
+sampler2D _MainTex, _TestMask; float _Strength; float4 frag(v2f_img i) : SV_Target { return tex2D(_MainTex, i.uv) + tex2D(_TestMask, i.uv).r * _Strength; }
+ENDCG } } }"));
+        Texture2D Color(int width)
+        {
+            var t = Keep(new Texture2D(width, 64, TextureFormat.RGBA32, true));
+            t.SetPixels(Enumerable.Range(0, width * 64).Select(i => i % 2 == 0 ? new Color(.35f, .35f, .35f) : new Color(.45f, .45f, .45f)).ToArray());
+            t.Apply();
+            return t;
+        }
+        Texture2D coarse = Color(1024), fine = Color(4096), mask = Stripes(2048);
+        var m = Keep(new Material(shader));
+        m.SetTexture("_TestMask", mask);
+        Plate(m);
+        for (float strength = .005f; strength < .2f; strength *= 1.3f)
+        {
+            m.SetFloat("_Strength", strength);
+            m.SetTexture("_MainTex", coarse);
+            var alone = Run().decisions[mask];
+            if (alone.Difference < Limit * .6f) continue;
+            Assert.AreEqual(512, alone.Width);
+            m.SetTexture("_MainTex", fine);
+            var d = Run().decisions;
+            Assert.AreEqual((4096, 2048, DecisionReason.FinerColor), (d[fine].Width, d[mask].Width, d[mask].Reason));
+            return;
+        }
+        Assert.Fail("しきい値の半分を超える強さが見つからない");
+    }
+
+    [Test]
     public void Editing_a_material_while_running_does_not_poison_the_cache()
     {
         var t = Gradient();

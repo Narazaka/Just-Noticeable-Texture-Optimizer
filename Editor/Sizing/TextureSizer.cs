@@ -99,6 +99,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
                 yield return null;
             }
             var byTexture = _decisions.ToDictionary(d => d.Texture);
+            AlignMasks(byTexture);
             var pending = new Queue<AvatarPart>(_model.Parts.Where(p => p.Id >= 0));
             Processed += _model.Parts.Count - pending.Count;
             int first = pending.Count;
@@ -163,6 +164,27 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         }
 
         /// <summary>
+        /// 色のテクスチャより 2 段以上粗く、見た目に効いているマスクを、色の 1 段下まで戻す。
+        /// 粗いマスクは色の境目からはみ出し、線や文字に縁がついて見える。
+        /// </summary>
+        void AlignMasks(Dictionary<Texture2D, TextureDecision> decisions)
+        {
+            foreach (var m in _model.Parts.SelectMany(p => p.Variants).SelectMany(v => v).Where(m => m != null && m.HasProperty("_MainTex")).Distinct())
+            {
+                if (!(m.GetTexture("_MainTex") is Texture2D main) || !decisions.TryGetValue(main, out var color)) continue;
+                foreach (var t in TexturesOf(new[] { m }))
+                {
+                    if (!decisions.TryGetValue(t, out var mask) || !mask.Kinds.Contains("Mask") || !Chosen(mask) && mask.Reason != DecisionReason.FinerColor) continue;
+                    float threshold = ThresholdOf(_model.Textures.First(u => u.Texture == t));
+                    while (mask.Drop > 0 && mask.Width * 2 < color.Width && mask.Difference >= threshold / 2f)
+                        SetDrop(mask, mask.Drop - 1, ScoreAt(t, mask.Drop - 1), DecisionReason.FinerColor);
+                }
+            }
+        }
+
+        static bool Chosen(TextureDecision d) => d.Reason == DecisionReason.VisibleDifference || d.Reason == DecisionReason.SmallestTried || d.Reason == DecisionReason.LittleSaving;
+
+        /// <summary>
         /// 部位のテクスチャをまとめて縮めて確かめ、違いが見えるうちは 1 枚ずつ戻す。戻したテクスチャを返す。
         /// 増える容量の割に、許す違いを超えた分が最も減るものから戻し、最後に、戻さなくてよかったものを縮め直す。
         /// 1 枚でしきい値を超えて許したものがあれば、それより 1 割大きい違いまで許す。
@@ -173,7 +195,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             var scene = new SceneState();
             scene.Parts.Add((part.Id, materials));
             var visible = TexturesOf(materials).Where(decisions.ContainsKey).Select(t => decisions[t])
-                .Where(d => d.Reason == DecisionReason.VisibleDifference || d.Reason == DecisionReason.SmallestTried || d.Reason == DecisionReason.LittleSaving || d.Reason == DecisionReason.SteppedBack).ToList();
+                .Where(d => Chosen(d) || d.Reason == DecisionReason.SteppedBack || d.Reason == DecisionReason.FinerColor).ToList();
             var alone = visible.ToDictionary(d => d, d => d.Drop);
             if (alone.Count(d => d.Value > 0) < 2) return new List<Texture2D>();
             float threshold = visible.Min(d => ThresholdOf(_model.Textures.First(u => u.Texture == d.Texture)));

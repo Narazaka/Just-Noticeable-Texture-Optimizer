@@ -10,6 +10,8 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         SmallestTried,
         /// <summary>これ以上縮めても、違いの割に容量が減らない。</summary>
         LittleSaving,
+        /// <summary>色のテクスチャより粗すぎるマスクを戻した。</summary>
+        FinerColor,
         /// <summary>部位のテクスチャをまとめて縮めると違いが見えたので戻した。</summary>
         SteppedBack,
         Unused,
