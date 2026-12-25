@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using UnityEngine;
 using Narazaka.VRChat.Jnto.Editor.Shared;
-using Narazaka.VRChat.Jnto.Editor.Phase2.Compression;
+using Narazaka.VRChat.Jnto.Editor.Shared;
 
 public class LilToonCoreCatalogSeedTests
 {

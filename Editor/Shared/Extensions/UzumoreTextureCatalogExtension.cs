@@ -1,6 +1,6 @@
 using UnityEditor;
 using UnityEngine;
-using Narazaka.VRChat.Jnto.Editor.Phase2.Compression;
+using Narazaka.VRChat.Jnto.Editor.Shared;
 using static Narazaka.VRChat.Jnto.Editor.Shared.ChannelMask;
 
 namespace Narazaka.VRChat.Jnto.Editor.Shared.Extensions

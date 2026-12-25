@@ -26,7 +26,7 @@ public class LilToonCoreCatalogQualityTests
     [TestCaseSource(nameof(AllEntries))]
     public void Entry_UsageIsValidEnumValue(string variantId, string propName, LilToonPropertyInfo info)
     {
-        Assert.IsTrue(System.Enum.IsDefined(typeof(Narazaka.VRChat.Jnto.Editor.Phase2.Compression.ShaderUsage), info.Usage));
+        Assert.IsTrue(System.Enum.IsDefined(typeof(Narazaka.VRChat.Jnto.Editor.Shared.ShaderUsage), info.Usage));
     }
 
     // audit 進行中: seed entry が残っているものを検知。Phase 3 全部終了まで FAIL 想定、終了時に green 化。

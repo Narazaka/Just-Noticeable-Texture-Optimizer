@@ -1,5 +1,5 @@
 using NUnit.Framework;
-using Narazaka.VRChat.Jnto.Editor.Phase2.Cache;
+using Narazaka.VRChat.Jnto.Editor.Sizing;
 
 public class XxHash64Tests
 {

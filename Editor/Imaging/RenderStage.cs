@@ -1,0 +1,221 @@
+using System;
+using System.Collections.Generic;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
+
+namespace Narazaka.VRChat.Jnto.Editor.Imaging
+{
+    /// <summary>1 つの状態を前後左右から描いた絵 (約 1.2m 離れて見た細かさ)。</summary>
+    public sealed class Shots : IDisposable
+    {
+        internal RenderTexture[] Views;
+
+        public void Dispose()
+        {
+            if (Views == null) return;
+            foreach (var v in Views) RenderTexture.ReleaseTemporary(v);
+            Views = null;
+        }
+    }
+
+    /// <summary>
+    /// アバターの部位の写しをプレビューシーンに置き、指定した素材で描いて違いを測る。
+    /// アバター本体と開いているシーンには触れない。
+    /// </summary>
+    public sealed class RenderStage : IDisposable
+    {
+        const float PixelsPerCm = 38f;
+        const int MaxPixels = 8192;
+        const int SizeUnit = 64;
+        const int Downscale = 4;
+        const int TopBlocks = 100;
+
+        static readonly float[] Yaws = { 180f, 0f, 90f, 270f };
+
+        class Part
+        {
+            public MeshRenderer Renderer;
+            public Mesh Mesh;
+            public bool OwnsMesh;
+        }
+
+        readonly Scene _scene;
+        readonly Camera _camera;
+        readonly Light _light;
+        readonly Vector3 _rootPosition;
+        readonly Quaternion _rootRotation;
+        readonly List<Part> _parts = new List<Part>();
+
+        public RenderStage(Transform root)
+        {
+            _rootPosition = root.position;
+            _rootRotation = root.rotation;
+            _scene = EditorSceneManager.NewPreviewScene();
+
+            _light = NewObject("Light").AddComponent<Light>();
+            _light.type = LightType.Directional;
+
+            _camera = NewObject("Camera").AddComponent<Camera>();
+            _camera.scene = _scene;
+            _camera.enabled = false;
+            _camera.orthographic = true;
+            _camera.nearClipPlane = 0.05f;
+            _camera.clearFlags = CameraClearFlags.SolidColor;
+            _camera.backgroundColor = new Color(0.7f, 0.78f, 0.81f);
+
+            WithStageLighting(() =>
+            {
+                RenderSettings.ambientMode = AmbientMode.Flat;
+                RenderSettings.ambientLight = new Color(0.25f, 0.25f, 0.25f);
+                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+            });
+        }
+
+        public void Dispose()
+        {
+            foreach (var p in _parts)
+                if (p.OwnsMesh) Object.DestroyImmediate(p.Mesh);
+            _parts.Clear();
+            EditorSceneManager.ClosePreviewScene(_scene);
+        }
+
+        /// <summary>部位を今の姿勢で写し、番号を返す。描けないものは -1。</summary>
+        public int Add(Renderer source)
+        {
+            Mesh mesh;
+            bool ownsMesh = false;
+            if (source is SkinnedMeshRenderer skinned && skinned.sharedMesh != null)
+            {
+                mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
+                skinned.BakeMesh(mesh, true);
+                mesh.RecalculateBounds();
+                ownsMesh = true;
+            }
+            else if (source is MeshRenderer && source.TryGetComponent<MeshFilter>(out var filter) && filter.sharedMesh != null)
+                mesh = filter.sharedMesh;
+            else
+                return -1;
+
+            var o = NewObject(source.name);
+            var toRoot = Quaternion.Inverse(_rootRotation);
+            o.transform.SetPositionAndRotation(toRoot * (source.transform.position - _rootPosition), toRoot * source.transform.rotation);
+            o.transform.localScale = source.transform.lossyScale;
+            o.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = o.AddComponent<MeshRenderer>();
+            renderer.enabled = false;
+            _parts.Add(new Part { Renderer = renderer, Mesh = mesh, OwnsMesh = ownsMesh });
+            return _parts.Count - 1;
+        }
+
+        public Mesh MeshOf(int part) => _parts[part].Mesh;
+
+        public Matrix4x4 MatrixOf(int part) => _parts[part].Renderer.transform.localToWorldMatrix;
+
+        /// <summary>指定した部位だけを、指定した素材で描く。</summary>
+        public Shots Shoot(IReadOnlyList<(int part, Material[] materials)> scene)
+        {
+            var bounds = _parts[scene[0].part].Renderer.bounds;
+            foreach (var (part, materials) in scene)
+            {
+                var r = _parts[part].Renderer;
+                r.sharedMaterials = materials;
+                r.enabled = true;
+                bounds.Encapsulate(r.bounds);
+            }
+            try
+            {
+                var views = new RenderTexture[Yaws.Length];
+                WithStageLighting(() =>
+                {
+                    for (int i = 0; i < Yaws.Length; i++) views[i] = RenderView(bounds, Yaws[i]);
+                });
+                return new Shots { Views = views };
+            }
+            finally
+            {
+                foreach (var (part, _) in scene)
+                {
+                    _parts[part].Renderer.enabled = false;
+                    _parts[part].Renderer.sharedMaterials = Array.Empty<Material>();
+                }
+            }
+        }
+
+        /// <summary>違いの大きい升から 100 升ぶんの色差の合計を 100 で割った値。</summary>
+        public static float Difference(Shots a, Shots b)
+        {
+            var values = new List<float>();
+            var material = JntoShader.Material;
+            var active = RenderTexture.active;
+            for (int i = 0; i < a.Views.Length; i++)
+            {
+                int w = a.Views[i].width / JntoShader.BlockSize, h = a.Views[i].height / JntoShader.BlockSize;
+                material.SetTexture("_A", a.Views[i]);
+                material.SetTexture("_B", b.Views[i]);
+                var blocks = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.RFloat, RenderTextureReadWrite.Linear);
+                Graphics.Blit(null, blocks, material, JntoShader.PassDifference);
+                RenderTexture.active = blocks;
+                var read = new Texture2D(w, h, TextureFormat.RFloat, false, true);
+                read.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
+                foreach (var v in read.GetRawTextureData<float>())
+                    if (v > 0f) values.Add(v);
+                Object.DestroyImmediate(read);
+                RenderTexture.active = active;
+                RenderTexture.ReleaseTemporary(blocks);
+            }
+            values.Sort();
+            float sum = 0f;
+            for (int i = Mathf.Max(0, values.Count - TopBlocks); i < values.Count; i++) sum += values[i];
+            return sum / TopBlocks;
+        }
+
+        RenderTexture RenderView(Bounds bounds, float yaw)
+        {
+            var size = bounds.size * 100f;
+            float width = yaw % 180f == 0f ? size.x : size.z, depth = yaw % 180f == 0f ? size.z : size.x;
+            float pixelsPerCm = Mathf.Min(PixelsPerCm, MaxPixels / (Mathf.Max(size.x, size.y, size.z) + 2f));
+            int Pixels(float cm) => Mathf.Clamp(Mathf.CeilToInt((cm + 2f) * pixelsPerCm / SizeUnit) * SizeUnit, SizeUnit, MaxPixels);
+            int w = Pixels(width), h = Pixels(size.y);
+
+            var rotation = Quaternion.Euler(0f, yaw, 0f);
+            float distance = Mathf.Max(5f, depth / 100f + 1f);
+            _camera.transform.SetPositionAndRotation(bounds.center - rotation * Vector3.forward * distance, rotation);
+            _camera.farClipPlane = distance * 4f;
+            _camera.orthographicSize = h / pixelsPerCm / 200f;
+            _light.transform.rotation = rotation * Quaternion.Euler(30f, 35f, 0f);
+
+            var target = RenderTexture.GetTemporary(w, h, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB, 4);
+            _camera.targetTexture = target;
+            _camera.Render();
+            _camera.targetTexture = null;
+            var view = JntoShader.Downscale(target, w / Downscale, h / Downscale, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            RenderTexture.ReleaseTemporary(target);
+            return view;
+        }
+
+        /// <summary>このシーンの環境光で、シェーダーのコンパイルを待ちながら実行する。</summary>
+        void WithStageLighting(Action action)
+        {
+            bool async = ShaderUtil.allowAsyncCompilation;
+            ShaderUtil.allowAsyncCompilation = false;
+            Unsupported.SetOverrideLightingSettings(_scene);
+            try { action(); }
+            finally
+            {
+                Unsupported.RestoreOverrideLightingSettings();
+                ShaderUtil.allowAsyncCompilation = async;
+            }
+        }
+
+        GameObject NewObject(string name)
+        {
+            var o = new GameObject(name);
+            SceneManager.MoveGameObjectToScene(o, _scene);
+            return o;
+        }
+    }
+}

@@ -54,7 +54,7 @@ public class LilToonPropertyCatalogTests
     public void TryGet_ExtensionClassifies_CoreIsSkipped()
     {
         var expected = new LilToonPropertyInfo(
-            Narazaka.VRChat.Jnto.Editor.Phase2.Compression.ShaderUsage.SingleChannel,
+            Narazaka.VRChat.Jnto.Editor.Shared.ShaderUsage.SingleChannel,
             ChannelMask.R,
             "stub/evidence:1");
         var ext = new StubExt {
@@ -80,7 +80,7 @@ public class LilToonPropertyCatalogTests
         var extB = new StubExt {
             OnMatches = _ => { extBCalled++; return true; },
             OnClassify = (Shader s, string v, string p, out LilToonPropertyInfo i) => {
-                i = new LilToonPropertyInfo(Narazaka.VRChat.Jnto.Editor.Phase2.Compression.ShaderUsage.Color, ChannelMask.RGBA, "B");
+                i = new LilToonPropertyInfo(Narazaka.VRChat.Jnto.Editor.Shared.ShaderUsage.Color, ChannelMask.RGBA, "B");
                 return true;
             }
         };
@@ -103,7 +103,7 @@ public class LilToonPropertyCatalogTests
         var extB = new StubExt {
             OnMatches = _ => { calledB++; return true; },
             OnClassify = (Shader s, string v, string p, out LilToonPropertyInfo i) => {
-                i = new LilToonPropertyInfo(Narazaka.VRChat.Jnto.Editor.Phase2.Compression.ShaderUsage.Color, ChannelMask.RGBA, "B");
+                i = new LilToonPropertyInfo(Narazaka.VRChat.Jnto.Editor.Shared.ShaderUsage.Color, ChannelMask.RGBA, "B");
                 return true;
             }
         };

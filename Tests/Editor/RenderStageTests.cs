@@ -1,0 +1,159 @@
+using System.Collections.Generic;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEngine;
+using Narazaka.VRChat.Jnto.Editor.Imaging;
+
+[Category("GPU")]
+public class RenderStageTests
+{
+    readonly List<Object> _trash = new List<Object>();
+    GameObject _root;
+
+    [SetUp]
+    public void Setup() => _root = Keep(new GameObject("root"));
+
+    [TearDown]
+    public void Cleanup()
+    {
+        foreach (var o in _trash) if (o) Object.DestroyImmediate(o);
+        _trash.Clear();
+    }
+
+    T Keep<T>(T o) where T : Object { _trash.Add(o); return o; }
+
+    Mesh Quad() { var m = Keep(new Mesh()); m.vertices = new[] { new Vector3(-.5f, -.5f), new Vector3(.5f, -.5f), new Vector3(-.5f, .5f), new Vector3(.5f, .5f) }; m.uv = new[] { Vector2.zero, Vector2.right, Vector2.up, Vector2.one }; m.normals = new[] { Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward }; m.triangles = new[] { 0, 1, 2, 2, 1, 3 }; return m; }
+
+    MeshRenderer Plate(float size)
+    {
+        var o = new GameObject("plate");
+        o.transform.SetParent(_root.transform, false);
+        o.transform.localScale = Vector3.one * size;
+        o.AddComponent<MeshFilter>().sharedMesh = Quad();
+        return o.AddComponent<MeshRenderer>();
+    }
+
+    Material Flat(float gray)
+    {
+        var m = Keep(new Material(Shader.Find("Unlit/Color")));
+        m.color = new Color(gray, gray, gray);
+        return m;
+    }
+
+    Material Striped()
+    {
+        var t = Keep(new Texture2D(64, 64, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point });
+        for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) t.SetPixel(x, y, x / 8 % 2 == 0 ? Color.white : Color.gray);
+        t.Apply();
+        var m = Keep(new Material(Shader.Find("Unlit/Texture")));
+        m.mainTexture = t;
+        return m;
+    }
+
+    float Measure(Renderer r, Material a, Material b)
+    {
+        using (var stage = new RenderStage(_root.transform))
+        {
+            int part = stage.Add(r);
+            using (var x = stage.Shoot(new[] { (part, new[] { a }) }))
+            using (var y = stage.Shoot(new[] { (part, new[] { b }) }))
+                return RenderStage.Difference(x, y);
+        }
+    }
+
+    static float LStar(float srgb) => 116f * Mathf.Pow(Mathf.GammaToLinearSpace(srgb), 1f / 3f) - 16f;
+
+    [Test]
+    public void Same_scene_has_zero_difference()
+    {
+        var m = Striped();
+        Assert.AreEqual(0f, Measure(Plate(.2f), m, m));
+    }
+
+    [Test]
+    public void Large_area_difference_equals_color_difference()
+        => Assert.AreEqual(LStar(.8f) - LStar(.6f), Measure(Plate(.4f), Flat(.8f), Flat(.6f)), .2f);
+
+    [Test]
+    public void Small_area_is_diluted()
+    {
+        float full = Measure(Plate(.4f), Flat(.8f), Flat(.7f)), small = Measure(Plate(.05f), Flat(.8f), Flat(.7f));
+        Assert.Less(small, full * .3f);
+        Assert.Greater(small, 0f);
+    }
+
+    [Test]
+    public void Moving_the_avatar_does_not_change_the_result()
+    {
+        var r = Plate(.3f);
+        var a = Striped();
+        var b = Flat(.8f);
+        float before = Measure(r, a, b);
+        _root.transform.SetPositionAndRotation(new Vector3(3, 1, -2), Quaternion.Euler(10, 77, 0));
+        Assert.AreEqual(before, Measure(r, a, b), before * .01f);
+    }
+
+    [Test]
+    public void Open_scene_lighting_does_not_matter_and_is_restored()
+    {
+        var r = Plate(.3f);
+        var lit = Keep(new Material(Shader.Find("Standard")));
+        var ambient = RenderSettings.ambientLight;
+        var mode = RenderSettings.ambientMode;
+        try
+        {
+            float before = Measure(r, lit, Flat(.5f));
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = Color.red;
+            Assert.AreEqual(before, Measure(r, lit, Flat(.5f)), .01f);
+            Assert.AreEqual(Color.red, RenderSettings.ambientLight);
+        }
+        finally
+        {
+            RenderSettings.ambientLight = ambient;
+            RenderSettings.ambientMode = mode;
+        }
+    }
+
+    [Test]
+    public void Async_shader_compilation_is_restored()
+    {
+        bool before = ShaderUtil.allowAsyncCompilation;
+        try
+        {
+            ShaderUtil.allowAsyncCompilation = true;
+            Measure(Plate(.2f), Flat(1), Flat(0));
+            Assert.IsTrue(ShaderUtil.allowAsyncCompilation);
+        }
+        finally { ShaderUtil.allowAsyncCompilation = before; }
+    }
+
+    [Test]
+    public void Inactive_skinned_mesh_is_drawn()
+    {
+        var o = new GameObject("skinned");
+        o.transform.SetParent(_root.transform, false);
+        var mesh = Quad();
+        mesh.boneWeights = new[] { new BoneWeight { weight0 = 1 }, new BoneWeight { weight0 = 1 }, new BoneWeight { weight0 = 1 }, new BoneWeight { weight0 = 1 } };
+        mesh.bindposes = new[] { Matrix4x4.identity };
+        var smr = o.AddComponent<SkinnedMeshRenderer>();
+        smr.sharedMesh = mesh;
+        smr.bones = new[] { o.transform };
+        o.SetActive(false);
+        Assert.Greater(Measure(smr, Flat(1), Flat(0)), 50f);
+    }
+
+    [Test]
+    public void Renderers_without_mesh_are_rejected()
+    {
+        using (var stage = new RenderStage(_root.transform))
+        {
+            Assert.AreEqual(-1, stage.Add(new GameObject("empty").AddComponent<MeshRenderer>().With(r => { r.transform.SetParent(_root.transform); })));
+        }
+    }
+}
+
+static class TestExtensions
+{
+    public static T With<T>(this T o, System.Action<T> action) { action(o); return o; }
+}

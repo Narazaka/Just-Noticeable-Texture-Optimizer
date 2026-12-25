@@ -3,10 +3,16 @@
   "references": [
     "net.narazaka.vrchat.jnto.Runtime",
     "net.narazaka.vrchat.jnto.Editor",
-    "nadena.dev.ndmf"
+    "nadena.dev.ndmf",
+    "UnityEngine.TestRunner",
+    "UnityEditor.TestRunner"
   ],
   "includePlatforms": [ "Editor" ],
   "excludePlatforms": [],
+  "overrideReferences": true,
+  "precompiledReferences": [ "nunit.framework.dll", "VRCSDKBase.dll", "VRCSDK3A.dll" ],
   "defineConstraints": [ "UNITY_INCLUDE_TESTS" ],
-  "optionalUnityReferences": [ "TestAssemblies" ]
+  "versionDefines": [
+    { "name": "jp.lilxyzw.liltoon", "expression": "", "define": "JNTO_LILTOON" }
+  ]
 }

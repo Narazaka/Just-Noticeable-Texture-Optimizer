@@ -1,5 +1,5 @@
 using System;
-using Narazaka.VRChat.Jnto.Editor.Phase2.Compression;
+using Narazaka.VRChat.Jnto.Editor.Shared;
 
 namespace Narazaka.VRChat.Jnto.Editor.Shared
 {

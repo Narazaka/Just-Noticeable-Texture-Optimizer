@@ -3,8 +3,12 @@
   "rootNamespace": "Narazaka.VRChat.Jnto.Editor",
   "references": [
     "net.narazaka.vrchat.jnto.Runtime",
-    "nadena.dev.ndmf"
+    "nadena.dev.ndmf",
+    "lilToon.Editor"
   ],
   "includePlatforms": [ "Editor" ],
-  "excludePlatforms": []
+  "excludePlatforms": [],
+  "versionDefines": [
+    { "name": "jp.lilxyzw.liltoon", "expression": "", "define": "JNTO_LILTOON" }
+  ]
 }
