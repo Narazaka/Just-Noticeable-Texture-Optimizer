@@ -30,6 +30,8 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         public int Drop;
         public int Width;
         public int Height;
+        /// <summary>変えた圧縮形式。元の形式のままなら null。</summary>
+        public TextureFormat? Format;
         /// <summary>選んだ大きさでの違い。</summary>
         public float Difference;
         public DecisionReason Reason;

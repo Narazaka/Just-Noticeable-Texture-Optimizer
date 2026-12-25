@@ -210,16 +210,65 @@ ENDCG } } }"));
         for (float strength = .005f; strength < .2f; strength *= 1.3f)
         {
             m.SetFloat("_Strength", strength);
-            m.SetTexture("_MainTex", coarse);
-            var alone = Run().decisions[mask];
-            if (alone.Difference < Limit * .6f) continue;
-            Assert.AreEqual(512, alone.Width);
             m.SetTexture("_MainTex", fine);
             var d = Run().decisions;
-            Assert.AreEqual((4096, 2048, DecisionReason.FinerColor), (d[fine].Width, d[mask].Width, d[mask].Reason));
+            if (d[mask].Reason != DecisionReason.FinerColor) continue;
+            Assert.AreEqual((4096, 2048), (d[fine].Width, d[mask].Width));
+            m.SetTexture("_MainTex", coarse);
+            Assert.AreEqual(512, Run().decisions[mask].Width);
             return;
         }
-        Assert.Fail("しきい値の半分を超える強さが見つからない");
+        Assert.Fail("粗すぎるマスクになる強さが見つからない");
+    }
+
+    static bool Block(int x, int y) => (x / 64 + y / 64) % 2 == 0;
+
+    [Test]
+    public void Opaque_texture_becomes_dxt1()
+    {
+        var t = Tex(1024, (x, y) => (x + y) % 2 == 0 ? Color.white : Color.gray);
+        Plate(Unlit(t));
+        var d = Run().decisions[t];
+        Assert.AreEqual((0, (TextureFormat?)TextureFormat.DXT1), (d.Drop, d.Format));
+    }
+
+    [Test]
+    public void Visible_alpha_keeps_its_format()
+    {
+        var t = Tex(1024, (x, y) => new Color((x + y) % 2, (x + y) % 2, (x + y) % 2, Block(x, y) ? 1f : 0f));
+        Plate(Unlit(t, "Unlit/Transparent"));
+        Assert.IsNull(Run().decisions[t].Format);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Alpha_hidden_by_the_shader_is_kept_only_when_animated(bool animated)
+    {
+        var t = Tex(1024, (x, y) => new Color((x + y) % 2, (x + y) % 2, (x + y) % 2, Block(x, y) ? 1f : 0f));
+        var r = Plate(Unlit(t));
+        var clip = new ClipEdits();
+        if (animated) clip.Values.Add((r, "_Fade", 0f));
+        Assert.AreEqual(animated ? null : (TextureFormat?)TextureFormat.DXT1, Run(null, clip).decisions[t].Format);
+    }
+
+    [Test]
+    public void Texture_ruined_by_dxt_is_shrunk_as_bc7()
+    {
+        var random = new System.Random(1);
+        for (float strength = .05f; strength < .5f; strength += .05f)
+        {
+            var colors = Enumerable.Range(0, 1024 * 1024).Select(_ => new Color(.5f + ((float)random.NextDouble() - .5f) * strength, .5f, .5f + ((float)random.NextDouble() - .5f) * strength)).ToArray();
+            var t = Tex(2048, (x, y) => colors[y / 2 * 1024 + x / 2]);
+            EditorUtility.CompressTexture(t, TextureFormat.DXT1, TextureCompressionQuality.Normal);
+            var r = Plate(Unlit(t));
+            var d = Run().decisions[t];
+            Object.DestroyImmediate(r.gameObject);
+            if (d.Format == null) continue;
+            Assert.AreEqual(((TextureFormat?)TextureFormat.BC7, DecisionReason.VisibleDifference), (d.Format, d.Reason));
+            Assert.Greater(d.Drop, 0);
+            return;
+        }
+        Assert.Fail("DXT1 では縮められず BC7 なら縮められる強さが見つからない");
     }
 
     [Test]

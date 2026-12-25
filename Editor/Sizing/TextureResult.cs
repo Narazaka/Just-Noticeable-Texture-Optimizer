@@ -49,7 +49,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             {
                 var t = d.Texture;
                 bool untouched = d.Reason == DecisionReason.Excluded || d.Reason == DecisionReason.Face || d.Reason == DecisionReason.Unsupported;
-                var replacement = untouched ? null : TextureShrinker.Build(t, d.Width, d.Height, cache);
+                var replacement = untouched ? null : TextureShrinker.Build(t, d.Width, d.Height, cache, d.Format);
                 var result = replacement != null ? replacement : t;
                 results.Add(new TextureResult
                 {

@@ -46,10 +46,16 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             return FromRaw(t, t.width, t.height, t.format, t.mipmapCount, RawData(t), 0);
         }
 
-        /// <summary>比較用の縮小版 (呼び出し側が破棄)。</summary>
-        public static Texture Candidate(Texture2D t, int drop)
+        /// <summary>比較用の縮小版 (呼び出し側が破棄)。format を渡すと、最上位のミップから縮めてその形式にする。</summary>
+        public static Texture Candidate(Texture2D t, int drop, TextureFormat? format = null)
         {
             int w = t.width >> drop, h = t.height >> drop;
+            if (format != null)
+            {
+                var encoded = Encode(t, w, h, format == TextureFormat.DXT1Crunched ? TextureFormat.DXT1 : format.Value, null);
+                CopySampler(t, encoded);
+                return encoded;
+            }
             if (t.mipmapCount <= drop)
             {
                 var small = JntoShader.Downscale(t, w, h, RenderTextureFormat.ARGB32, ReadWrite(t));
@@ -67,12 +73,12 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             return o;
         }
 
-        /// <summary>ビルドに入れる版を作る。元のままでよければ null。</summary>
-        public static Texture2D Build(Texture2D t, int width, int height, ScoreCache cache = null)
+        /// <summary>ビルドに入れる版を作る。元のままでよければ null。changedFormat を渡すとその形式にする。</summary>
+        public static Texture2D Build(Texture2D t, int width, int height, ScoreCache cache = null, TextureFormat? changedFormat = null)
         {
-            var format = OutputFormat(t, width, height);
+            var format = changedFormat ?? OutputFormat(t, width, height);
             if (width == t.width && height == t.height && format == t.format) return null;
-            for (int drop = 1; format == t.format && !IsCrunched(format) && drop < t.mipmapCount; drop++)
+            for (int drop = 1; changedFormat == null && format == t.format && !IsCrunched(format) && drop < t.mipmapCount; drop++)
             {
                 if (t.width >> drop != width || t.height >> drop != height) continue;
                 var raw = RawData(t);
@@ -92,6 +98,8 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             return true;
         }
 
+        public static bool IsOpaque(Texture2D t) => Reduce(t, JntoShader.PassMin).a >= 253.5f / 255f;
+
         /// <summary>ミップ込みの VRAM 使用量。</summary>
         public static long Bytes(int width, int height, TextureFormat format, int mips)
         {
@@ -101,13 +109,14 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
         }
 
         /// <summary>drop 段縮めて出力したときの VRAM。</summary>
-        public static long BytesAt(Texture2D t, int drop)
+        public static long BytesAt(Texture2D t, int drop, TextureFormat? format = null)
         {
             int width = t.width >> drop, height = t.height >> drop;
-            return Bytes(width, height, OutputFormat(t, width, height), Mathf.Max(1, t.mipmapCount - drop));
+            return Bytes(width, height, format ?? OutputFormat(t, width, height), Mathf.Max(1, t.mipmapCount - drop));
         }
 
-        static TextureFormat OutputFormat(Texture2D t, int width, int height)
+        /// <summary>形式を変えないときに出力する形式。無圧縮は BC7 にする。</summary>
+        public static TextureFormat OutputFormat(Texture2D t, int width, int height)
         {
             switch (t.format)
             {

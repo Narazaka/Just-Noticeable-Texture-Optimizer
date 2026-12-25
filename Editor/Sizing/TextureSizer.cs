@@ -19,7 +19,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
     /// </summary>
     public sealed class TextureSizer : IDisposable
     {
-        const ulong AlgorithmVersion = 4;
+        const ulong AlgorithmVersion = 6;
         const int VisibleMinSize = 128;
         const int VisibleMaxDrop = 5;
         const int HiddenSize = 32;
@@ -31,7 +31,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         const ulong BlackTag = 1000;
         const ulong WhiteTag = 1001;
         const ulong UniformTag = 1002;
-        const ulong SameTag = 1003;
+        const ulong OpaqueTag = 1003;
 
         readonly AvatarModel _model;
         readonly SceneHasher _hasher;
@@ -42,6 +42,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         readonly Renderer _face;
         readonly List<TextureDecision> _decisions = new List<TextureDecision>();
         readonly Dictionary<(Texture2D, int), float> _scores = new Dictionary<(Texture2D, int), float>();
+        readonly Dictionary<Texture2D, IReadOnlyList<SceneState>> _judgedScenes = new Dictionary<Texture2D, IReadOnlyList<SceneState>>();
         readonly List<(ulong key, Shots shots)> _references = new List<(ulong, Shots)>();
         readonly Dictionary<ulong, Texture2D> _solids = new Dictionary<ulong, Texture2D>();
         readonly Dictionary<Texture2D, Texture2D> _loaded = new Dictionary<Texture2D, Texture2D>();
@@ -112,6 +113,11 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
                 if (first-- > 0) Processed++;
                 yield return null;
             }
+            foreach (var d in _decisions.Where(Measured).ToList())
+            {
+                ChangeFormat(d, byTexture);
+                yield return null;
+            }
         }
 
         TextureDecision Decide(TextureUse use)
@@ -148,6 +154,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         /// <summary>どの状態でも違いが見えず、違いの増え方に見合う容量が減る最大の段。大きく減る段だけは、しきい値を少し超えてもよい。</summary>
         (int drop, float difference, DecisionReason reason) Choose(IReadOnlyList<SceneState> scenes, Texture2D t, int limit, float threshold)
         {
+            _judgedScenes[t] = scenes;
             float difference = 0f;
             using (var candidates = new CandidateSet(x => (Texture2D)FullyLoaded(x)))
                 for (int drop = 1; drop <= limit; drop++)
@@ -184,6 +191,9 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
 
         static bool Chosen(TextureDecision d) => d.Reason == DecisionReason.VisibleDifference || d.Reason == DecisionReason.SmallestTried || d.Reason == DecisionReason.LittleSaving;
 
+        /// <summary>描いて比べて決めたもの。</summary>
+        static bool Measured(TextureDecision d) => Chosen(d) || d.Reason == DecisionReason.SteppedBack || d.Reason == DecisionReason.FinerColor;
+
         /// <summary>
         /// 部位のテクスチャをまとめて縮めて確かめ、違いが見えるうちは 1 枚ずつ戻す。戻したテクスチャを返す。
         /// 増える容量の割に、許す違いを超えた分が最も減るものから戻し、最後に、戻さなくてよかったものを縮め直す。
@@ -194,16 +204,14 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         {
             var scene = new SceneState();
             scene.Parts.Add((part.Id, materials));
-            var visible = TexturesOf(materials).Where(decisions.ContainsKey).Select(t => decisions[t])
-                .Where(d => Chosen(d) || d.Reason == DecisionReason.SteppedBack || d.Reason == DecisionReason.FinerColor).ToList();
+            var visible = MeasuredIn(materials, decisions);
             var alone = visible.ToDictionary(d => d, d => d.Drop);
             if (alone.Count(d => d.Value > 0) < 2) return new List<Texture2D>();
             float threshold = visible.Min(d => ThresholdOf(_model.Textures.First(u => u.Texture == d.Texture)));
             using (var candidates = new CandidateSet(t => (Texture2D)FullyLoaded(t)))
             {
                 float Limit() => Mathf.Max(threshold, visible.Where(d => d.Difference > threshold).Select(d => d.Difference * 1.1f).DefaultIfEmpty().Max());
-                float Together(TextureDecision changed, int to) => Score(scene, visible.Select(d => (d.Texture, drop: d == changed ? to : d.Drop)).Where(x => x.drop > 0)
-                    .Select(x => (x.Texture, (ulong)x.drop, (Func<Texture>)(() => candidates.Get(x.Texture, x.drop)))).ToList());
+                float Together(TextureDecision changed, int to) => this.Together(scene, visible, candidates, changed, to, null);
                 while (visible.Any(d => d.Drop > 0))
                 {
                     float together = Together(null, 0), limit = Limit();
@@ -221,6 +229,69 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             return visible.Where(d => d.Drop < alone[d]).Select(d => d.Texture).ToList();
         }
 
+        static List<TextureDecision> MeasuredIn(Material[] materials, Dictionary<Texture2D, TextureDecision> decisions)
+            => TexturesOf(materials).Where(decisions.ContainsKey).Select(t => decisions[t]).Where(Measured).ToList();
+
+        /// <summary>選んだ状態に全部を替えたときの違い。changed だけは指定した段と形式にする。</summary>
+        float Together(SceneState scene, List<TextureDecision> visible, CandidateSet candidates, TextureDecision changed, int drop, TextureFormat? format)
+            => Score(scene, visible.Select(d => (d.Texture, drop: d == changed ? drop : d.Drop, format: d == changed ? format : d.Format)).Where(x => x.drop > 0 || x.format != null)
+                .Select(x => (x.Texture, Tag(x.drop, x.format), (Func<Texture>)(() => candidates.Get(x.Texture, x.drop, x.format)))).ToList());
+
+        static ulong Tag(int drop, TextureFormat? format) => (ulong)drop | (format == null ? 0 : ((ulong)format.Value + 1) << 16);
+
+        /// <summary>
+        /// 選んだ状態から、圧縮形式を変えると容量が減り、違いが見えないなら変える。
+        /// 透過が要らないものは DXT1 に、DXT の粗さで縮められなかったものは 1 段小さい BC7 にする。
+        /// </summary>
+        void ChangeFormat(TextureDecision d, Dictionary<Texture2D, TextureDecision> decisions)
+        {
+            var t = d.Texture;
+            var use = _model.Textures.First(u => u.Texture == t);
+            float threshold = ThresholdOf(use);
+            var options = FormatOptions(d, use).Select(o => (o.drop, o.format, saved: (TextureShrinker.BytesAt(t, d.Drop) - TextureShrinker.BytesAt(t, o.drop, o.format)) / 1048576f))
+                .Where(o => o.saved >= (o.drop > d.Drop ? 1f : 0.1f)).OrderByDescending(o => o.saved);
+            foreach (var (drop, format, saved) in options)
+                using (var candidates = new CandidateSet(x => (Texture2D)FullyLoaded(x)))
+                {
+                    float visible = drop > d.Drop ? threshold + WorthExcess(threshold, saved) : threshold;
+                    float alone = _judgedScenes[t].Max(s => Score(s, t, Tag(drop, format), () => candidates.Get(t, drop, format)));
+                    if (alone >= visible || alone - d.Difference >= saved * WorthPerMegabyte * threshold) continue;
+                    if (!_model.Parts.Where(p => p.Id >= 0).SelectMany(p => p.Variants.Where(m => TexturesOf(m).Contains(t)).Select(m => (p, m))).All(x =>
+                    {
+                        var scene = new SceneState();
+                        scene.Parts.Add((x.p.Id, x.m));
+                        var measured = MeasuredIn(x.m, decisions);
+                        float now = Together(scene, measured, candidates, null, 0, null);
+                        return Together(scene, measured, candidates, d, drop, format) < Mathf.Max(threshold, now, alone > threshold ? alone * 1.1f : 0f) + NoEffect;
+                    })) continue;
+                    SetDrop(d, drop, alone, d.Reason);
+                    d.Format = format;
+                    return;
+                }
+        }
+
+        IEnumerable<(int drop, TextureFormat format)> FormatOptions(TextureDecision d, TextureUse use)
+        {
+            var t = d.Texture;
+            if (use.OutsideMesh || d.Width % 4 != 0 || d.Height % 4 != 0) yield break;
+            var format = TextureShrinker.OutputFormat(t, d.Width, d.Height);
+            if ((format == TextureFormat.DXT1 || format == TextureFormat.DXT5) && d.Reason != DecisionReason.FinerColor && d.Drop < TextureShrinker.MaxDrop(t, VisibleMinSize, VisibleMaxDrop))
+                yield return (d.Drop + 1, TextureFormat.BC7);
+            bool crunched = format == TextureFormat.DXT5Crunched;
+            if ((format == TextureFormat.DXT5 || format == TextureFormat.BC7 || crunched && d.Drop > 0) && !use.Kinds.Contains("Normal") && AlphaIsFree(use))
+                yield return (d.Drop, crunched ? TextureFormat.DXT1Crunched : TextureFormat.DXT1);
+        }
+
+        /// <summary>透過を捨てた影響が、描いて比べるだけで分かるか。アニメーションで動く素材は、着脱のフェードなどで透過が要るかもしれない。</summary>
+        bool AlphaIsFree(TextureUse use)
+        {
+            if ((use.Read & ChannelMask.A) == 0) return true;
+            if (_model.Parts.Where(p => use.Renderers.Contains(p.Renderer)).All(p => p.Animated.Count == 0)) return true;
+            ulong key = ScoreCache.Combine(AlgorithmVersion, OpaqueTag, _hasher.Of(use.Texture));
+            if (!_cache.TryGet(key, out var value)) _cache.Set(key, value = TextureShrinker.IsOpaque(use.Texture) ? 1f : 0f);
+            return value > 0f;
+        }
+
         /// <summary>減る容量と引き換えに、しきい値を超えてよい違い。4MB までは 0、16MB でしきい値と同じ。High 以上では超えさせない。</summary>
         static float WorthExcess(float threshold, float megabytes)
             => threshold < Threshold(QualityPreset.Medium) ? 0f : threshold * Mathf.Clamp01((megabytes - 4f) / 12f);
@@ -229,13 +300,8 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
 
         float ScoreAt(Texture2D t, int drop) => drop > 0 ? _scores[(t, drop)] : 0f;
 
-        /// <summary>黒か白に差し替えて違いが出るか。輪郭の画素は描くたびにわずかに変わるので、同じ状態を描き直した差を除く。</summary>
         bool HasEffect(IEnumerable<SceneState> scenes, Texture2D t)
-            => scenes.Any(s =>
-            {
-                float limit = NoEffect + Score(s, t, SameTag, () => FullyLoaded(t));
-                return Score(s, t, BlackTag, () => Solid(BlackTag, Color.clear)) >= limit || Score(s, t, WhiteTag, () => Solid(WhiteTag, Color.white)) >= limit;
-            });
+            => scenes.Any(s => Score(s, t, BlackTag, () => Solid(BlackTag, Color.clear)) >= NoEffect || Score(s, t, WhiteTag, () => Solid(WhiteTag, Color.white)) >= NoEffect);
 
         bool IsUniform(Texture2D t, ChannelMask channels)
         {
@@ -277,21 +343,21 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         Shots Shoot(SceneState scene, Dictionary<Texture, Texture> replacements)
         {
             Rendered++;
-            var clones = new Dictionary<Material, Material>();
-            Material Wear(Material m)
+            var clones = new Dictionary<(Material, int), Material>();
+            Material Wear(Material m, int slot)
             {
                 if (m == null) return null;
-                if (clones.TryGetValue(m, out var worn)) return worn;
-                worn = m;
+                if (clones.TryGetValue((m, slot), out var worn)) return worn;
+                worn = new Material(m) { hideFlags = HideFlags.HideAndDontSave };
+                // 同じ queue の素材は、複製すると描く順が変わりうるので、スロットの順に決める
+                worn.renderQueue = m.renderQueue <= 2500 ? Mathf.Min(2500, m.renderQueue + slot) : m.renderQueue + slot;
                 foreach (var p in TextureReadAnalyzer.TextureProperties(m).ToList())
                 {
                     var texture = m.GetTexture(p);
                     if (!replacements.TryGetValue(texture, out var replacement)) replacement = FullyLoaded(texture);
-                    if (replacement == texture) continue;
-                    if (worn == m) worn = new Material(m) { hideFlags = HideFlags.HideAndDontSave };
-                    worn.SetTexture(p, replacement);
+                    if (replacement != texture) worn.SetTexture(p, replacement);
                 }
-                return clones[m] = worn;
+                return clones[(m, slot)] = worn;
             }
             try
             {
@@ -299,8 +365,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             }
             finally
             {
-                foreach (var kv in clones)
-                    if (kv.Key != kv.Value) Object.DestroyImmediate(kv.Value);
+                foreach (var worn in clones.Values) Object.DestroyImmediate(worn);
             }
         }
 
@@ -366,15 +431,15 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
 
         sealed class CandidateSet : IDisposable
         {
-            readonly Dictionary<(Texture2D, int), Texture> _made = new Dictionary<(Texture2D, int), Texture>();
+            readonly Dictionary<(Texture2D, int, TextureFormat?), Texture> _made = new Dictionary<(Texture2D, int, TextureFormat?), Texture>();
             readonly Func<Texture2D, Texture2D> _fullyLoaded;
 
             public CandidateSet(Func<Texture2D, Texture2D> fullyLoaded) => _fullyLoaded = fullyLoaded;
 
-            public Texture Get(Texture2D t, int drop)
+            public Texture Get(Texture2D t, int drop, TextureFormat? format = null)
             {
-                if (_made.TryGetValue((t, drop), out var c)) return c;
-                return _made[(t, drop)] = TextureShrinker.Candidate(_fullyLoaded(t), drop);
+                if (_made.TryGetValue((t, drop, format), out var c)) return c;
+                return _made[(t, drop, format)] = TextureShrinker.Candidate(_fullyLoaded(t), drop, format);
             }
 
             public void Dispose()

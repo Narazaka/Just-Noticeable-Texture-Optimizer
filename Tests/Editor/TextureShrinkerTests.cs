@@ -31,6 +31,29 @@ public class TextureShrinkerTests
         return t;
     }
 
+    [TestCase(TextureFormat.DXT5, 64, TextureFormat.DXT1)]
+    [TestCase(TextureFormat.DXT1, 32, TextureFormat.BC7)]
+    public void Build_changes_the_format(TextureFormat from, int size, TextureFormat to)
+    {
+        var t = Noise(64, 64, from);
+        var o = Keep(TextureShrinker.Build(t, size, size, null, to));
+        Assert.AreEqual((size, size, to), (o.width, o.height, o.format));
+        var candidate = Keep((Texture2D)TextureShrinker.Candidate(t, size == 64 ? 0 : 1, to));
+        CollectionAssert.AreEqual(TextureShrinker.RawData(candidate), TextureShrinker.RawData(o), "判定に使う版と出力が同じ");
+    }
+
+    [Test]
+    public void Opacity_ignores_compression_noise()
+    {
+        var t = Keep(new Texture2D(64, 64, TextureFormat.RGBA32, false));
+        t.SetPixels32(Enumerable.Range(0, 64 * 64).Select(i => new Color32((byte)i, 0, 0, (byte)(i % 2 == 0 ? 255 : 254))).ToArray());
+        t.Apply();
+        Assert.IsTrue(TextureShrinker.IsOpaque(t));
+        t.SetPixel(33, 7, new Color(1f, 1f, 1f, .9f));
+        t.Apply();
+        Assert.IsFalse(TextureShrinker.IsOpaque(t));
+    }
+
     [TestCase(TextureFormat.DXT1)]
     [TestCase(TextureFormat.DXT5)]
     [TestCase(TextureFormat.BC7)]

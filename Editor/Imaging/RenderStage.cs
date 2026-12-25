@@ -281,7 +281,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
         {
             if (_target != null) return _target;
             var size = AllBounds().size;
-            return _target = Create(Mathf.Max(size.x, size.z), size.y, 24, 4);
+            return _target = Create(Mathf.Max(size.x, size.z), size.y, 24);
         }
 
         /// <summary>近くの絵の置き場。Target と同じ理由で、向きごとに決まった大きさのものを使い回す。</summary>
@@ -290,7 +290,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             var size = AllBounds().size;
             float width = front ? size.x : size.z;
             int index = _nearFree.FindIndex(t => t.width == Pixels(width, PixelsPerCm));
-            if (index < 0) return Create(width, size.y, 0, 1);
+            if (index < 0) return Create(width, size.y, 0);
             var near = _nearFree[index];
             _nearFree.RemoveAt(index);
             return near;
@@ -316,10 +316,11 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             return bounds;
         }
 
-        static RenderTexture Create(float width, float height, int depth, int antiAliasing)
+        /// <summary>MSAA は使わない。両面を描く素材の輪郭が、描くたびに変わるため。</summary>
+        static RenderTexture Create(float width, float height, int depth)
         {
             int w = Pixels(width, PixelsPerCm), h = Pixels(height, PixelsPerCm);
-            var t = new RenderTexture(w, h, depth, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { antiAliasing = antiAliasing, hideFlags = HideFlags.HideAndDontSave };
+            var t = new RenderTexture(w, h, depth, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { hideFlags = HideFlags.HideAndDontSave };
             if (!t.Create()) throw new InvalidOperationException($"[JNTO] Failed to create a {w}x{h} render target. Free GPU memory and try again.");
             return t;
         }
