@@ -59,7 +59,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Analysis
 
         public AvatarModel(GameObject root, IReadOnlyList<ClipEdits> clips)
         {
-            Stage = new RenderStage(root.transform);
+            Stage = new RenderStage(root.transform) { HipHeight = HipHeightOf(root) };
             foreach (var r in root.GetComponentsInChildren<Renderer>(true))
             {
                 if (IsEditorOnly(r.transform, root.transform)) continue;
@@ -81,6 +81,13 @@ namespace Narazaka.VRChat.Jnto.Editor.Analysis
         {
             foreach (var m in _ownedMaterials.Concat(_snapshots.Values)) Object.DestroyImmediate(m);
             Stage.Dispose();
+        }
+
+        static float HipHeightOf(GameObject root)
+        {
+            if (!root.TryGetComponent<Animator>(out var animator) || !animator.isHuman) return 0f;
+            var leg = animator.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+            return leg == null ? 0f : (Quaternion.Inverse(root.transform.rotation) * (leg.position - root.transform.position)).y;
         }
 
         /// <summary>

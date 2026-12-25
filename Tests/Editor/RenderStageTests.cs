@@ -50,9 +50,27 @@ public class RenderStageTests
         return m;
     }
 
-    float Measure(Renderer r, Material a, Material b)
+    /// <summary>約 2mm 間隔の弱い縞。flat は同じ平均の無地で、縞の幅だけを無地に置き換える割合を flatRatio で決める。</summary>
+    Material Weave(float flatRatio)
     {
-        using (var stage = new RenderStage(_root.transform))
+        const float low = .45f, high = .65f;
+        float average = Mathf.LinearToGammaSpace((Mathf.GammaToLinearSpace(low) + Mathf.GammaToLinearSpace(high)) / 2f);
+        var t = Keep(new Texture2D(200, 200, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point });
+        for (int y = 0; y < 200; y++)
+            for (int x = 0; x < 200; x++)
+            {
+                float v = x < 200 * flatRatio && y < 200 * flatRatio ? average : x % 2 == 0 ? low : high;
+                t.SetPixel(x, y, new Color(v, v, v));
+            }
+        t.Apply();
+        var m = Keep(new Material(Shader.Find("Unlit/Texture")));
+        m.mainTexture = t;
+        return m;
+    }
+
+    float Measure(Renderer r, Material a, Material b, float hipHeight = 0f)
+    {
+        using (var stage = new RenderStage(_root.transform) { HipHeight = hipHeight })
         {
             int part = stage.Add(r);
             using (var x = stage.Shoot(new[] { (part, new[] { a }) }))
@@ -77,9 +95,38 @@ public class RenderStageTests
     [Test]
     public void Small_area_is_diluted()
     {
-        float full = Measure(Plate(.4f), Flat(.8f), Flat(.7f)), small = Measure(Plate(.05f), Flat(.8f), Flat(.7f));
+        float full = Measure(Plate(.4f), Flat(.5f), Flat(.4f)), small = Measure(Plate(.05f), Flat(.5f), Flat(.4f));
         Assert.Less(small, full * .3f);
         Assert.Greater(small, 0f);
+    }
+
+    [Test]
+    public void Lost_fine_pattern_is_visible_up_close()
+        => Assert.Greater(Measure(Plate(.2f), Weave(0f), Weave(1f)), 2.15f);
+
+    [Test]
+    public void Small_broken_spot_is_not_diluted()
+        => Assert.Greater(Measure(Plate(.2f), Weave(0f), Weave(.15f)), 2.15f);
+
+    [Test]
+    public void Broken_pattern_counts_less_near_the_feet()
+    {
+        var r = Plate(.1f);
+        float body = Measure(r, Weave(0f), Weave(1f)), foot = Measure(r, Weave(0f), Weave(1f), 10f);
+        Assert.AreEqual(body * .4f, foot, body * .02f);
+    }
+
+    [Test]
+    public void Animated_materials_are_stopped_at_a_fixed_time()
+    {
+        var shader = Keep(ShaderUtil.CreateShaderAsset(@"Shader ""Hidden/JntoTestTime"" { SubShader { Pass { CGPROGRAM
+#pragma vertex vert
+#pragma fragment frag
+#include ""UnityCG.cginc""
+float4 vert(float4 v : POSITION) : SV_POSITION { return UnityObjectToClipPos(v); }
+float4 frag() : SV_Target { return abs(_Time.y - 0.5) < 0.001 ? 1 : 0; }
+ENDCG } } }"));
+        Assert.AreEqual(0f, Measure(Plate(.2f), Keep(new Material(shader)), Flat(1f)), 1e-3f);
     }
 
     [Test]

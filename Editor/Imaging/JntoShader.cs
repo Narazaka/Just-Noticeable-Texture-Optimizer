@@ -11,6 +11,8 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
         public const int PassMax = 2;
         public const int PassDownscale = 3;
         public const int PassAverage4 = 4;
+        public const int PassCopy = 5;
+        public const int PassDetail = 6;
 
         static Material _material;
 

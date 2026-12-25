@@ -17,6 +17,7 @@ Shader "Hidden/Jnto"
         Texture2D _MainTex;
         SamplerState sampler_linear_clamp;
         float4 _Size;
+        float4 _Height; // 絵の下端の高さ, 1 画素の高さ, 腰の高さ, 足元の重み
 
         struct v2f { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
         v2f vert(appdata_img v) { v2f o; o.pos = UnityObjectToClipPos(v.vertex); o.uv = v.texcoord; return o; }
@@ -113,6 +114,46 @@ Shader "Hidden/Jnto"
                 for (int x = 0; x < 4; x++)
                     sum += _MainTex.Load(int3(origin + int2(x, y), 0));
                 return sum / 16;
+            }
+            ENDCG
+        }
+
+        // 5: 同じ位置の画素の写し
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            float4 frag(v2f i) : SV_Target { return _MainTex.Load(int3(i.pos.xy, 0)); }
+            ENDCG
+        }
+
+        // 6: ブロックごとの模様や輪郭の崩れ (色差の RMS × √(1 - 明るさの構造の一致度))。腰から足元へ軽くする
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            float frag(v2f i) : SV_Target
+            {
+                int2 origin = int2(i.pos.xy) * BLOCK;
+                float sum = 0, meanA = 0, meanB = 0, aa = 0, bb = 0, ab = 0;
+                [loop] for (int y = 0; y < BLOCK; y++)
+                [loop] for (int x = 0; x < BLOCK; x++)
+                {
+                    int3 p = int3(origin + int2(x, y), 0);
+                    float3 a = Lab(_A.Load(p).rgb), b = Lab(_B.Load(p).rgb);
+                    sum += dot(a - b, a - b);
+                    meanA += a.x; meanB += b.x;
+                    aa += a.x * a.x; bb += b.x * b.x; ab += a.x * b.x;
+                }
+                const float n = BLOCK * BLOCK;
+                meanA /= n; meanB /= n;
+                aa = max(aa / n - meanA * meanA, 0); bb = max(bb / n - meanB * meanB, 0); ab = ab / n - meanA * meanB;
+                float broken = saturate(1 - (2 * ab + 9) / (aa + bb + 9));
+                float height = _Height.x + i.pos.y * BLOCK * _Height.y;
+                float weight = _Height.z > 0 ? lerp(_Height.w, 1, saturate(height / _Height.z)) : 1;
+                return sqrt(sum / n * broken) * weight;
             }
             ENDCG
         }

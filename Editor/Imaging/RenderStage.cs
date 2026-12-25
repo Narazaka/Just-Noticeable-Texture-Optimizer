@@ -9,15 +9,30 @@ using Object = UnityEngine.Object;
 
 namespace Narazaka.VRChat.Jnto.Editor.Imaging
 {
-    /// <summary>1 つの状態を前後左右から描いた絵 (約 1.2m 離れて見た細かさ)。</summary>
+    /// <summary>1 つの状態を前後左右から描いた絵。</summary>
     public sealed class Shots : IDisposable
     {
-        internal RenderTexture[] Views;
+        internal struct View
+        {
+            /// <summary>近くで見た細かさ。左下の Width×Height だけを使う。</summary>
+            public RenderTexture Near;
+            /// <summary>約 1.2m 離れて見た細かさ。</summary>
+            public RenderTexture Far;
+            public int Width, Height;
+            public float Bottom, MetersPerPixel;
+        }
+
+        internal View[] Views;
+        internal RenderStage Stage;
 
         public void Dispose()
         {
             if (Views == null) return;
-            foreach (var v in Views) RenderTexture.ReleaseTemporary(v);
+            foreach (var v in Views)
+            {
+                Stage.Return(v.Near);
+                RenderTexture.ReleaseTemporary(v.Far);
+            }
             Views = null;
         }
     }
@@ -32,7 +47,13 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
         const int MaxPixels = 8192;
         const int SizeUnit = 64;
         const int Downscale = 4;
-        const int TopBlocks = 100;
+        const int FarBlocks = 100;
+        const int NearBlocks = 30;
+        /// <summary>近くの崩れ 3 が、離れて見た違い 2.15 と同じ重さ。</summary>
+        const float NearScale = 2.15f / 3f;
+        const float FootWeight = 0.4f;
+        /// <summary>動く発光や点滅を止める時刻。1 秒周期の点滅が最も明るい。</summary>
+        const float MaterialTime = 0.5f;
 
         static readonly float[] Yaws = { 180f, 0f, 90f, 270f };
 
@@ -49,7 +70,12 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
         readonly Vector3 _rootPosition;
         readonly Quaternion _rootRotation;
         readonly List<Part> _parts = new List<Part>();
+        readonly List<RenderTexture> _nearFree = new List<RenderTexture>();
         RenderTexture _target;
+
+        /// <summary>腰の高さ (m)。これより下の近くの崩れを、足元へ向けて軽く見る。0 なら高さで変えない。</summary>
+        public float HipHeight;
+        bool _disposed;
 
         public RenderStage(Transform root)
         {
@@ -68,6 +94,8 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             _camera.nearClipPlane = 0.05f;
             _camera.clearFlags = CameraClearFlags.SolidColor;
             _camera.backgroundColor = new Color(0.7f, 0.78f, 0.81f);
+            EditorUtility.SetCameraAnimateMaterials(_camera, true);
+            EditorUtility.SetCameraAnimateMaterialsTime(_camera, MaterialTime);
 
             WithStageLighting(() =>
             {
@@ -79,10 +107,11 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
 
         public void Dispose()
         {
+            _disposed = true;
             foreach (var p in _parts)
                 if (p.OwnsMesh) Object.DestroyImmediate(p.Mesh);
             _parts.Clear();
-            if (_target != null) Object.DestroyImmediate(_target);
+            DestroyTargets();
             EditorSceneManager.ClosePreviewScene(_scene);
         }
 
@@ -111,7 +140,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             var renderer = o.AddComponent<MeshRenderer>();
             renderer.enabled = false;
             _parts.Add(new Part { Renderer = renderer, Mesh = mesh, OwnsMesh = ownsMesh });
-            if (_target != null) Object.DestroyImmediate(_target);
+            DestroyTargets();
             return _parts.Count - 1;
         }
 
@@ -132,12 +161,12 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             }
             try
             {
-                var views = new RenderTexture[Yaws.Length];
+                var views = new Shots.View[Yaws.Length];
                 WithStageLighting(() =>
                 {
                     for (int i = 0; i < Yaws.Length; i++) views[i] = RenderView(bounds, Yaws[i]);
                 });
-                return new Shots { Views = views };
+                return new Shots { Views = views, Stage = this };
             }
             finally
             {
@@ -149,35 +178,50 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             }
         }
 
-        /// <summary>違いの大きい升から 100 升ぶんの色差の合計を 100 で割った値。</summary>
+        /// <summary>離れて見た色の違いと、近くで見た模様や輪郭の崩れの、大きいほう。</summary>
         public static float Difference(Shots a, Shots b)
         {
-            var values = new List<float>();
-            var material = JntoShader.Material;
-            var active = RenderTexture.active;
+            var far = new List<float>();
+            var near = new List<float>();
             for (int i = 0; i < a.Views.Length; i++)
             {
-                int w = a.Views[i].width / JntoShader.BlockSize, h = a.Views[i].height / JntoShader.BlockSize;
-                material.SetTexture("_A", a.Views[i]);
-                material.SetTexture("_B", b.Views[i]);
-                var blocks = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.RFloat, RenderTextureReadWrite.Linear);
-                Graphics.Blit(null, blocks, material, JntoShader.PassDifference);
-                RenderTexture.active = blocks;
-                var read = new Texture2D(w, h, TextureFormat.RFloat, false, true);
-                read.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
-                foreach (var v in read.GetRawTextureData<float>())
-                    if (v > 0f) values.Add(v);
-                Object.DestroyImmediate(read);
-                RenderTexture.active = active;
-                RenderTexture.ReleaseTemporary(blocks);
+                var v = a.Views[i];
+                AddBlocks(far, v.Far, b.Views[i].Far, v.Far.width, v.Far.height, JntoShader.PassDifference);
+                JntoShader.Material.SetVector("_Height", new Vector4(v.Bottom, v.MetersPerPixel, a.Stage.HipHeight, FootWeight));
+                AddBlocks(near, v.Near, b.Views[i].Near, v.Width, v.Height, JntoShader.PassDetail);
             }
-            values.Sort();
-            float sum = 0f;
-            for (int i = Mathf.Max(0, values.Count - TopBlocks); i < values.Count; i++) sum += values[i];
-            return sum / TopBlocks;
+            return Mathf.Max(MeanOfTop(far, FarBlocks), MeanOfTop(near, NearBlocks) * NearScale);
         }
 
-        RenderTexture RenderView(Bounds bounds, float yaw)
+        static void AddBlocks(List<float> values, Texture a, Texture b, int width, int height, int pass)
+        {
+            int w = width / JntoShader.BlockSize, h = height / JntoShader.BlockSize;
+            var material = JntoShader.Material;
+            material.SetTexture("_A", a);
+            material.SetTexture("_B", b);
+            var active = RenderTexture.active;
+            var blocks = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.RFloat, RenderTextureReadWrite.Linear);
+            Graphics.Blit(null, blocks, material, pass);
+            RenderTexture.active = blocks;
+            var read = new Texture2D(w, h, TextureFormat.RFloat, false, true);
+            read.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
+            foreach (var v in read.GetRawTextureData<float>())
+                if (v > 0f) values.Add(v);
+            Object.DestroyImmediate(read);
+            RenderTexture.active = active;
+            RenderTexture.ReleaseTemporary(blocks);
+        }
+
+        /// <summary>大きいほうから count 個の合計を count で割った値。</summary>
+        static float MeanOfTop(List<float> values, int count)
+        {
+            values.Sort();
+            float sum = 0f;
+            for (int i = Mathf.Max(0, values.Count - count); i < values.Count; i++) sum += values[i];
+            return sum / count;
+        }
+
+        Shots.View RenderView(Bounds bounds, float yaw)
         {
             float pixelsPerCm = PixelsPerCmFor(bounds);
             float width = yaw % 180f == 0f ? bounds.size.x : bounds.size.z, depth = yaw % 180f == 0f ? bounds.size.z : bounds.size.x;
@@ -195,9 +239,31 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             _camera.pixelRect = new Rect(0f, 0f, w, h);
             _camera.Render();
             _camera.targetTexture = null;
-            var view = RenderTexture.GetTemporary(w / Downscale, h / Downscale, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
-            Graphics.Blit(target, view, JntoShader.Material, JntoShader.PassAverage4);
-            return view;
+            var far = RenderTexture.GetTemporary(w / Downscale, h / Downscale, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            Graphics.Blit(target, far, JntoShader.Material, JntoShader.PassAverage4);
+            var near = RentNear(yaw % 180f == 0f);
+            CopyRegion(target, near, w, h);
+            return new Shots.View { Near = near, Far = far, Width = w, Height = h, Bottom = bounds.center.y - _camera.orthographicSize, MetersPerPixel = 0.01f / pixelsPerCm };
+        }
+
+        static void CopyRegion(RenderTexture from, RenderTexture to, int width, int height)
+        {
+            var active = RenderTexture.active;
+            var material = JntoShader.Material;
+            material.SetTexture("_MainTex", from);
+            Graphics.SetRenderTarget(to);
+            GL.Viewport(new Rect(0, 0, width, height));
+            GL.PushMatrix();
+            GL.LoadOrtho();
+            material.SetPass(JntoShader.PassCopy);
+            GL.Begin(GL.QUADS);
+            GL.Vertex3(0, 0, 0);
+            GL.Vertex3(0, 1, 0);
+            GL.Vertex3(1, 1, 0);
+            GL.Vertex3(1, 0, 0);
+            GL.End();
+            GL.PopMatrix();
+            RenderTexture.active = active;
         }
 
         static float PixelsPerCmFor(Bounds bounds) => Mathf.Min(PixelsPerCm, MaxPixels / (Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z) * 100f + 2f));
@@ -211,13 +277,48 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
         RenderTexture Target()
         {
             if (_target != null) return _target;
+            var size = AllBounds().size;
+            return _target = Create(Mathf.Max(size.x, size.z), size.y, 24, 4);
+        }
+
+        /// <summary>近くの絵の置き場。Target と同じ理由で、向きごとに決まった大きさのものを使い回す。</summary>
+        RenderTexture RentNear(bool front)
+        {
+            var size = AllBounds().size;
+            float width = front ? size.x : size.z;
+            int index = _nearFree.FindIndex(t => t.width == Pixels(width, PixelsPerCm));
+            if (index < 0) return Create(width, size.y, 0, 1);
+            var near = _nearFree[index];
+            _nearFree.RemoveAt(index);
+            return near;
+        }
+
+        internal void Return(RenderTexture near)
+        {
+            if (_disposed) Object.DestroyImmediate(near);
+            else _nearFree.Add(near);
+        }
+
+        void DestroyTargets()
+        {
+            foreach (var t in _nearFree) Object.DestroyImmediate(t);
+            _nearFree.Clear();
+            if (_target != null) Object.DestroyImmediate(_target);
+        }
+
+        Bounds AllBounds()
+        {
             var bounds = _parts[0].Renderer.bounds;
             foreach (var p in _parts) bounds.Encapsulate(p.Renderer.bounds);
-            int w = Pixels(Mathf.Max(bounds.size.x, bounds.size.z), PixelsPerCm);
-            int h = Pixels(bounds.size.y, PixelsPerCm);
-            _target = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { antiAliasing = 4, hideFlags = HideFlags.HideAndDontSave };
-            if (!_target.Create()) throw new InvalidOperationException($"[JNTO] Failed to create a {w}x{h} render target. Free GPU memory and try again.");
-            return _target;
+            return bounds;
+        }
+
+        static RenderTexture Create(float width, float height, int depth, int antiAliasing)
+        {
+            int w = Pixels(width, PixelsPerCm), h = Pixels(height, PixelsPerCm);
+            var t = new RenderTexture(w, h, depth, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { antiAliasing = antiAliasing, hideFlags = HideFlags.HideAndDontSave };
+            if (!t.Create()) throw new InvalidOperationException($"[JNTO] Failed to create a {w}x{h} render target. Free GPU memory and try again.");
+            return t;
         }
 
         /// <summary>このシーンの環境光で、シェーダーのコンパイルを待ちながら実行する。</summary>

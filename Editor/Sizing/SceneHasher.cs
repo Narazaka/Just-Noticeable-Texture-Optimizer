@@ -21,7 +21,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         public SceneHasher(RenderStage stage) => _stage = stage;
 
         public ulong Of(SceneState scene)
-            => ScoreCache.Combine(scene.Parts.OrderBy(p => p.part).SelectMany(p => p.materials.Select(Of).Prepend(Geometry(p.part))).ToArray());
+            => ScoreCache.Combine(scene.Parts.OrderBy(p => p.part).SelectMany(p => p.materials.Select(Of).Prepend(Geometry(p.part))).Prepend((ulong)Mathf.RoundToInt(_stage.HipHeight * 1000f)).ToArray());
 
         public ulong Of(Texture t)
         {

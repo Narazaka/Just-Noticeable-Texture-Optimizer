@@ -19,16 +19,17 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
     /// </summary>
     public sealed class TextureSizer : IDisposable
     {
-        const ulong AlgorithmVersion = 1;
+        const ulong AlgorithmVersion = 2;
         const int VisibleMinSize = 128;
         const int VisibleMaxDrop = 5;
         const int HiddenSize = 32;
         const int UndecidedSize = 256;
         const float NoEffect = 0.1f;
-        const int KeptReferences = 4;
+        const int KeptReferences = 2;
         const ulong BlackTag = 1000;
         const ulong WhiteTag = 1001;
         const ulong UniformTag = 1002;
+        const ulong SameTag = 1003;
 
         readonly AvatarModel _model;
         readonly SceneHasher _hasher;
@@ -133,7 +134,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             int undecidedDrop = TextureShrinker.MaxDrop(t, UndecidedSize, int.MaxValue);
             if (use.OutsideMesh) limit = Mathf.Min(limit, undecidedDrop);
             var (best, difference, reason) = Choose(scenes, t, limit, threshold);
-            if (limit == 0 || best < limit || difference >= NoEffect || HasEffect(scenes, t)) return Dropped(use, best, difference, reason);
+            if (limit == 0 || best < limit || HasEffect(scenes, t)) return Dropped(use, best, difference, reason);
 
             var animated = _model.AnimatedScenes(t).Where(s => HasEffect(new[] { s }, t)).ToList();
             if (animated.Count == 0) return Dropped(use, Mathf.Min(best, undecidedDrop), difference, DecisionReason.Undecided);
@@ -158,7 +159,10 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             return (limit, difference, DecisionReason.SmallestTried);
         }
 
-        /// <summary>部位のテクスチャをまとめて縮めて確かめ、違いが見えるうちは戻す。戻したテクスチャを返す。</summary>
+        /// <summary>
+        /// 部位のテクスチャをまとめて縮めて確かめ、違いが見えるうちは 1 枚ずつ戻す。戻したテクスチャを返す。
+        /// 1 枚で足りるなら増える画素が最も少ないもの、足りなければ増える画素の割に違いが減るものを戻す。
+        /// </summary>
         List<Texture2D> CheckTogether(AvatarPart part, Material[] materials, Dictionary<Texture2D, TextureDecision> decisions)
         {
             var steppedBack = new List<Texture2D>();
@@ -172,24 +176,29 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
                     var shrunk = visible.Where(d => d.Drop > 0).ToList();
                     if (shrunk.Count < 2) return steppedBack;
                     float threshold = shrunk.Min(d => ThresholdOf(_model.Textures.First(u => u.Texture == d.Texture)));
-                    if (Score(scene, shrunk.Select(d => (d.Texture, (ulong)d.Drop, (Func<Texture>)(() => candidates.Get(d.Texture, d.Drop)))).ToList()) < threshold) return steppedBack;
-                    var worst = shrunk.OrderByDescending(GainPerPixel).First();
-                    SetDrop(worst, worst.Drop - 1, ScoreAt(worst.Texture, worst.Drop - 1), DecisionReason.SteppedBack);
-                    steppedBack.Add(worst.Texture);
+                    float Together(TextureDecision changed, int to) => Score(scene, shrunk.Select(d => (d.Texture, drop: d == changed ? to : d.Drop)).Where(x => x.drop > 0)
+                        .Select(x => (x.Texture, (ulong)x.drop, (Func<Texture>)(() => candidates.Get(x.Texture, x.drop)))).ToList());
+                    float together = Together(null, 0);
+                    if (together < threshold) return steppedBack;
+                    var moves = shrunk.SelectMany(d => Enumerable.Range(0, d.Drop).Select(to => (d, to, score: Together(d, to), added: PixelsAt(d.Texture, to) - PixelsAt(d.Texture, d.Drop)))).ToList();
+                    var enough = moves.Where(m => m.score < threshold).ToList();
+                    var move = enough.Count > 0 ? enough.OrderBy(m => m.added).First() : moves.OrderByDescending(m => (together - m.score) / m.added).First();
+                    SetDrop(move.d, move.to, ScoreAt(move.d.Texture, move.to), DecisionReason.SteppedBack);
+                    steppedBack.Add(move.d.Texture);
                 }
         }
 
-        /// <summary>1 段戻したときに、増える画素数あたりで減る違い。</summary>
-        float GainPerPixel(TextureDecision d)
-        {
-            float gain = ScoreAt(d.Texture, d.Drop) - ScoreAt(d.Texture, d.Drop - 1);
-            return gain / ((float)d.Width * d.Height * 3f);
-        }
+        static float PixelsAt(Texture2D t, int drop) => (float)(t.width >> drop) * (t.height >> drop);
 
         float ScoreAt(Texture2D t, int drop) => drop > 0 ? _scores[(t, drop)] : 0f;
 
+        /// <summary>黒か白に差し替えて違いが出るか。輪郭の画素は描くたびにわずかに変わるので、同じ状態を描き直した差を除く。</summary>
         bool HasEffect(IEnumerable<SceneState> scenes, Texture2D t)
-            => scenes.Any(s => Score(s, t, BlackTag, () => Solid(BlackTag, Color.clear)) >= NoEffect || Score(s, t, WhiteTag, () => Solid(WhiteTag, Color.white)) >= NoEffect);
+            => scenes.Any(s =>
+            {
+                float limit = NoEffect + Score(s, t, SameTag, () => FullyLoaded(t));
+                return Score(s, t, BlackTag, () => Solid(BlackTag, Color.clear)) >= limit || Score(s, t, WhiteTag, () => Solid(WhiteTag, Color.white)) >= limit;
+            });
 
         bool IsUniform(Texture2D t, ChannelMask channels)
         {
