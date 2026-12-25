@@ -19,12 +19,14 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
     /// </summary>
     public sealed class TextureSizer : IDisposable
     {
-        const ulong AlgorithmVersion = 2;
+        const ulong AlgorithmVersion = 4;
         const int VisibleMinSize = 128;
         const int VisibleMaxDrop = 5;
         const int HiddenSize = 32;
         const int UndecidedSize = 256;
         const float NoEffect = 0.1f;
+        /// <summary>1MB 減らすのと引き換えにしてよい違いの増え方。しきい値に対する割合。</summary>
+        const float WorthPerMegabyte = 0.5f;
         const int KeptReferences = 2;
         const ulong BlackTag = 1000;
         const ulong WhiteTag = 1001;
@@ -142,18 +144,19 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             return Dropped(use, best, difference, reason);
         }
 
-        /// <summary>どの状態でも違いがしきい値未満になる最大の段。</summary>
+        /// <summary>どの状態でも違いが見えず、違いの増え方に見合う容量が減る最大の段。大きく減る段だけは、しきい値を少し超えてもよい。</summary>
         (int drop, float difference, DecisionReason reason) Choose(IReadOnlyList<SceneState> scenes, Texture2D t, int limit, float threshold)
         {
             float difference = 0f;
             using (var candidates = new CandidateSet(x => (Texture2D)FullyLoaded(x)))
                 for (int drop = 1; drop <= limit; drop++)
                 {
-                    float score = 0f;
+                    float score = 0f, saved = SavedMegabytes(t, drop - 1, drop), visible = threshold + WorthExcess(threshold, saved);
                     foreach (var scene in scenes)
-                        if (score < threshold) score = Mathf.Max(score, Score(scene, t, (ulong)drop, () => candidates.Get(t, drop)));
+                        if (score < visible) score = Mathf.Max(score, Score(scene, t, (ulong)drop, () => candidates.Get(t, drop)));
                     _scores[(t, drop)] = score;
-                    if (score >= threshold) return (drop - 1, difference, DecisionReason.VisibleDifference);
+                    if (score >= visible) return (drop - 1, difference, DecisionReason.VisibleDifference);
+                    if (score - difference >= saved * WorthPerMegabyte * threshold) return (drop - 1, difference, DecisionReason.LittleSaving);
                     difference = score;
                 }
             return (limit, difference, DecisionReason.SmallestTried);
@@ -161,34 +164,43 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
 
         /// <summary>
         /// 部位のテクスチャをまとめて縮めて確かめ、違いが見えるうちは 1 枚ずつ戻す。戻したテクスチャを返す。
-        /// 1 枚で足りるなら増える画素が最も少ないもの、足りなければ増える画素の割に違いが減るものを戻す。
+        /// 増える容量の割に、許す違いを超えた分が最も減るものから戻し、最後に、戻さなくてよかったものを縮め直す。
+        /// 1 枚でしきい値を超えて許したものがあれば、それより 1 割大きい違いまで許す。
         /// </summary>
         List<Texture2D> CheckTogether(AvatarPart part, Material[] materials, Dictionary<Texture2D, TextureDecision> decisions)
         {
-            var steppedBack = new List<Texture2D>();
             var scene = new SceneState();
             scene.Parts.Add((part.Id, materials));
             var visible = TexturesOf(materials).Where(decisions.ContainsKey).Select(t => decisions[t])
-                .Where(d => d.Reason == DecisionReason.VisibleDifference || d.Reason == DecisionReason.SmallestTried || d.Reason == DecisionReason.SteppedBack).ToList();
+                .Where(d => d.Reason == DecisionReason.VisibleDifference || d.Reason == DecisionReason.SmallestTried || d.Reason == DecisionReason.LittleSaving || d.Reason == DecisionReason.SteppedBack).ToList();
+            var alone = visible.ToDictionary(d => d, d => d.Drop);
+            if (alone.Count(d => d.Value > 0) < 2) return new List<Texture2D>();
+            float threshold = visible.Min(d => ThresholdOf(_model.Textures.First(u => u.Texture == d.Texture)));
             using (var candidates = new CandidateSet(t => (Texture2D)FullyLoaded(t)))
-                while (true)
+            {
+                float Limit() => Mathf.Max(threshold, visible.Where(d => d.Difference > threshold).Select(d => d.Difference * 1.1f).DefaultIfEmpty().Max());
+                float Together(TextureDecision changed, int to) => Score(scene, visible.Select(d => (d.Texture, drop: d == changed ? to : d.Drop)).Where(x => x.drop > 0)
+                    .Select(x => (x.Texture, (ulong)x.drop, (Func<Texture>)(() => candidates.Get(x.Texture, x.drop)))).ToList());
+                while (visible.Any(d => d.Drop > 0))
                 {
-                    var shrunk = visible.Where(d => d.Drop > 0).ToList();
-                    if (shrunk.Count < 2) return steppedBack;
-                    float threshold = shrunk.Min(d => ThresholdOf(_model.Textures.First(u => u.Texture == d.Texture)));
-                    float Together(TextureDecision changed, int to) => Score(scene, shrunk.Select(d => (d.Texture, drop: d == changed ? to : d.Drop)).Where(x => x.drop > 0)
-                        .Select(x => (x.Texture, (ulong)x.drop, (Func<Texture>)(() => candidates.Get(x.Texture, x.drop)))).ToList());
-                    float together = Together(null, 0);
-                    if (together < threshold) return steppedBack;
-                    var moves = shrunk.SelectMany(d => Enumerable.Range(0, d.Drop).Select(to => (d, to, score: Together(d, to), added: PixelsAt(d.Texture, to) - PixelsAt(d.Texture, d.Drop)))).ToList();
-                    var enough = moves.Where(m => m.score < threshold).ToList();
-                    var move = enough.Count > 0 ? enough.OrderBy(m => m.added).First() : moves.OrderByDescending(m => (together - m.score) / m.added).First();
+                    float together = Together(null, 0), limit = Limit();
+                    if (together < limit) break;
+                    var move = visible.SelectMany(d => Enumerable.Range(0, d.Drop).Select(to => (d, to, gain: together - Mathf.Max(limit, Together(d, to)), added: SavedMegabytes(d.Texture, to, d.Drop))))
+                        .OrderByDescending(m => m.gain / m.added).First();
                     SetDrop(move.d, move.to, ScoreAt(move.d.Texture, move.to), DecisionReason.SteppedBack);
-                    steppedBack.Add(move.d.Texture);
                 }
+                foreach (var d in visible.Where(d => d.Drop < alone[d]).OrderByDescending(d => SavedMegabytes(d.Texture, d.Drop, alone[d])).ToList())
+                    for (int to = alone[d]; to > d.Drop; to--)
+                        if (Together(d, to) < Limit()) SetDrop(d, to, ScoreAt(d.Texture, to), DecisionReason.SteppedBack);
+            }
+            return visible.Where(d => d.Drop < alone[d]).Select(d => d.Texture).ToList();
         }
 
-        static float PixelsAt(Texture2D t, int drop) => (float)(t.width >> drop) * (t.height >> drop);
+        /// <summary>減る容量と引き換えに、しきい値を超えてよい違い。4MB までは 0、16MB でしきい値と同じ。High 以上では超えさせない。</summary>
+        static float WorthExcess(float threshold, float megabytes)
+            => threshold < Threshold(QualityPreset.Medium) ? 0f : threshold * Mathf.Clamp01((megabytes - 4f) / 12f);
+
+        static float SavedMegabytes(Texture2D t, int from, int to) => (TextureShrinker.BytesAt(t, from) - TextureShrinker.BytesAt(t, to)) / 1048576f;
 
         float ScoreAt(Texture2D t, int drop) => drop > 0 ? _scores[(t, drop)] : 0f;
 

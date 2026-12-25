@@ -26,7 +26,7 @@ public class ProposalEngineTests
     GameObject Avatar(out Texture2D texture, out Material material, bool optimizer = true)
     {
         texture = Keep(new Texture2D(1024, 1024, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp });
-        texture.SetPixels(Enumerable.Range(0, 1024 * 1024).Select(i => new Color(i % 1024 / 1024f, .5f, i / 1024 / 1024f)).ToArray());
+        texture.SetPixels(Enumerable.Range(0, 1024 * 1024).Select(i => new Color(.4f + i % 1024 / 10240f, .5f, .4f + i / 1024 / 10240f)).ToArray());
         texture.Apply();
         material = Keep(new Material(Shader.Find("Unlit/Texture")) { mainTexture = texture });
         var root = Keep(new GameObject("ProposalEngineTestAvatar"));

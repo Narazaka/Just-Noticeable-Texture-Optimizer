@@ -51,9 +51,8 @@ public class RenderStageTests
     }
 
     /// <summary>約 2mm 間隔の弱い縞。flat は同じ平均の無地で、縞の幅だけを無地に置き換える割合を flatRatio で決める。</summary>
-    Material Weave(float flatRatio)
+    Material Weave(float flatRatio, float low = .45f, float high = .65f)
     {
-        const float low = .45f, high = .65f;
         float average = Mathf.LinearToGammaSpace((Mathf.GammaToLinearSpace(low) + Mathf.GammaToLinearSpace(high)) / 2f);
         var t = Keep(new Texture2D(200, 200, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point });
         for (int y = 0; y < 200; y++)
@@ -107,6 +106,10 @@ public class RenderStageTests
     [Test]
     public void Small_broken_spot_is_not_diluted()
         => Assert.Greater(Measure(Plate(.2f), Weave(0f), Weave(.15f)), 2.15f);
+
+    [Test]
+    public void Tiny_broken_spot_is_not_diluted()
+        => Assert.Greater(Measure(Plate(.2f), Weave(0f, .3f, .8f), Weave(.05f, .3f, .8f)), 2.15f);
 
     [Test]
     public void Broken_pattern_counts_less_near_the_feet()

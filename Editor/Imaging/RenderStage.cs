@@ -51,6 +51,9 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
         const int NearBlocks = 30;
         /// <summary>近くの崩れ 3 が、離れて見た違い 2.15 と同じ重さ。</summary>
         const float NearScale = 2.15f / 3f;
+        const int SpotBlocks = 4;
+        /// <summary>1cm 四方ほどの狭い所の崩れ 4.3 が、離れて見た違い 2.15 と同じ重さ。</summary>
+        const float SpotScale = 2.15f / 4.3f;
         const float FootWeight = 0.4f;
         /// <summary>動く発光や点滅を止める時刻。1 秒周期の点滅が最も明るい。</summary>
         const float MaterialTime = 0.5f;
@@ -190,7 +193,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
                 JntoShader.Material.SetVector("_Height", new Vector4(v.Bottom, v.MetersPerPixel, a.Stage.HipHeight, FootWeight));
                 AddBlocks(near, v.Near, b.Views[i].Near, v.Width, v.Height, JntoShader.PassDetail);
             }
-            return Mathf.Max(MeanOfTop(far, FarBlocks), MeanOfTop(near, NearBlocks) * NearScale);
+            return Mathf.Max(MeanOfTop(far, FarBlocks), MeanOfTop(near, NearBlocks) * NearScale, MeanOfTop(near, SpotBlocks) * SpotScale);
         }
 
         static void AddBlocks(List<float> values, Texture a, Texture b, int width, int height, int pass)

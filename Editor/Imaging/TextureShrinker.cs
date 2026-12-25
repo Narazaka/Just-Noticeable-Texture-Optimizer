@@ -100,6 +100,13 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             return sum;
         }
 
+        /// <summary>drop 段縮めて出力したときの VRAM。</summary>
+        public static long BytesAt(Texture2D t, int drop)
+        {
+            int width = t.width >> drop, height = t.height >> drop;
+            return Bytes(width, height, OutputFormat(t, width, height), Mathf.Max(1, t.mipmapCount - drop));
+        }
+
         static TextureFormat OutputFormat(Texture2D t, int width, int height)
         {
             switch (t.format)

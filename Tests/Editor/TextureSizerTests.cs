@@ -53,7 +53,7 @@ public class TextureSizerTests
     Texture2D Stripes(int size = 1024, int period = 2, float low = 0f, float high = 1f)
         => Tex(size, (x, _) => x % period < period / 2 ? new Color(low, low, low) : new Color(high, high, high));
 
-    Texture2D Gradient(int size = 1024) => Tex(size, (x, y) => new Color((float)x / size, (float)y / size, .5f));
+    Texture2D Gradient(int size = 1024) => Tex(size, (x, y) => new Color(.4f + .1f * x / size, .4f + .1f * y / size, .5f));
 
     Material Unlit(Texture t, string shader = "Unlit/Texture")
     {
@@ -89,6 +89,15 @@ public class TextureSizerTests
         Plate(Unlit(t));
         var d = Run().decisions[t];
         Assert.AreEqual((0, 1024, DecisionReason.VisibleDifference), (d.Drop, d.Width, d.Reason));
+    }
+
+    [Test]
+    public void Visible_change_is_not_traded_for_a_small_saving()
+    {
+        var t = Stripes(256, 2, .49f, .51f);
+        Plate(Unlit(t));
+        var d = Run().decisions[t];
+        Assert.AreEqual((0, DecisionReason.LittleSaving), (d.Drop, d.Reason));
     }
 
     [Test]
@@ -152,7 +161,7 @@ sampler2D _T1, _T2; float4 frag(v2f_img i) : SV_Target { return (tex2D(_T1, i.uv
 ENDCG } } }"));
         for (float contrast = .02f; contrast < .4f; contrast += .02f)
         {
-            Texture2D a = Stripes(1024, 2, .5f - contrast, .5f + contrast), b = Stripes(1024, 2, .5f - contrast, .5f + contrast - .001f);
+            Texture2D a = Stripes(2048, 2, .5f - contrast, .5f + contrast), b = Stripes(2048, 2, .5f - contrast, .5f + contrast - .001f);
             var m = Keep(new Material(shader));
             m.SetTexture("_T1", a);
             m.SetTexture("_T2", Texture2D.grayTexture);
@@ -214,7 +223,7 @@ ENDCG } } }"));
     {
         for (float contrast = .01f; contrast < .2f; contrast += .005f)
         {
-            var t = Stripes(1024, 2, .5f - contrast, .5f + contrast);
+            var t = Stripes(2048, 2, .5f - contrast, .5f + contrast);
             var m = Unlit(t);
             var plain = Plate(m);
             var medium = Run().decisions[t];

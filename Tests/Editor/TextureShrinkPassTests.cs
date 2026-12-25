@@ -44,7 +44,7 @@ public class TextureShrinkPassTests
     Texture2D Gradient(string name)
     {
         var t = new Texture2D(1024, 1024, TextureFormat.RGBA32, true) { wrapMode = TextureWrapMode.Clamp };
-        t.SetPixels(Enumerable.Range(0, 1024 * 1024).Select(i => new Color(i % 1024 / 1024f, name.Length / 10f, i / 1024 / 1024f)).ToArray());
+        t.SetPixels(Enumerable.Range(0, 1024 * 1024).Select(i => new Color(.4f + i % 1024 / 10240f, name.Length / 10f, .4f + i / 1024 / 10240f)).ToArray());
         t.Apply();
         return Save(t, name + ".asset");
     }

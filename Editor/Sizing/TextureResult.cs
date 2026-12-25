@@ -25,6 +25,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
                 switch (Reason)
                 {
                     case DecisionReason.VisibleDifference: return "Smaller would be visible";
+                    case DecisionReason.LittleSaving: return "Smaller would save too little for the change";
                     case DecisionReason.SmallestTried: return "Not visible even at the smallest size tried";
                     case DecisionReason.SteppedBack: return "Restored: visible together with other textures of the part";
                     case DecisionReason.Unused: return "Not used by the material (up to 32)";
