@@ -26,11 +26,20 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         public static ScoreCache Load(string directory)
         {
             var cache = new ScoreCache(directory);
-            if (!File.Exists(cache.ScoresPath)) return cache;
-            var bytes = File.ReadAllBytes(cache.ScoresPath);
-            for (int i = 0; i + 12 <= bytes.Length; i += 12)
-                cache._scores[BitConverter.ToUInt64(bytes, i)] = BitConverter.ToSingle(bytes, i + 8);
+            cache.Merge();
             return cache;
+        }
+
+        /// <summary>保存済みの値のうち、まだ持っていないものを読み込む。</summary>
+        void Merge()
+        {
+            if (!File.Exists(ScoresPath)) return;
+            var bytes = File.ReadAllBytes(ScoresPath);
+            for (int i = 0; i + 12 <= bytes.Length; i += 12)
+            {
+                var key = BitConverter.ToUInt64(bytes, i);
+                if (!_scores.ContainsKey(key)) _scores[key] = BitConverter.ToSingle(bytes, i + 8);
+            }
         }
 
         public static void Clear(string directory)
@@ -49,25 +58,35 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         public void Save()
         {
             if (!_dirty) return;
-            Directory.CreateDirectory(_directory);
-            using (var w = new BinaryWriter(File.Create(ScoresPath)))
+            Merge();
+            using (var stream = new MemoryStream())
+            using (var w = new BinaryWriter(stream))
+            {
                 foreach (var kv in _scores)
                 {
                     w.Write(kv.Key);
                     w.Write(kv.Value);
                 }
+                w.Flush();
+                WriteAtomically(ScoresPath, stream.ToArray());
+            }
             _dirty = false;
+        }
+
+        static void WriteAtomically(string path, byte[] data)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            var temporary = path + ".tmp";
+            File.WriteAllBytes(temporary, data);
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(temporary, path);
         }
 
         string BlobPath(ulong key) => Path.Combine(_directory, "blobs", key.ToString("x16") + ".bin");
 
         public byte[] LoadBlob(ulong key) => File.Exists(BlobPath(key)) ? File.ReadAllBytes(BlobPath(key)) : null;
 
-        public void StoreBlob(ulong key, byte[] data)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(BlobPath(key)));
-            File.WriteAllBytes(BlobPath(key), data);
-        }
+        public void StoreBlob(ulong key, byte[] data) => WriteAtomically(BlobPath(key), data);
 
         public static ulong Combine(params ulong[] values)
         {
@@ -89,8 +108,8 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         public static ulong ContentHash(Texture t)
         {
             if (t == null) return 0;
-            if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t, out var guid, out long localId))
-                return Hash($"{guid}:{localId}:{AssetDatabase.GetAssetDependencyHash(AssetDatabase.GUIDToAssetPath(guid))}");
+            if (!(t is Texture2D) || AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(t)) is TextureImporter)
+                return AssetHash(t);
             if (t is Texture2D t2)
             {
                 var raw = TextureShrinker.RawData(t2);
@@ -98,6 +117,12 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             }
             return Combine(SessionOnlyHash(t), t.updateCount);
         }
+
+        /// <summary>取り込んだアセットのハッシュ。アセットでなければ、このセッションだけで有効な値になる。</summary>
+        public static ulong AssetHash(UnityEngine.Object o)
+            => AssetDatabase.TryGetGUIDAndLocalFileIdentifier(o, out var guid, out long localId)
+                ? Hash($"{guid}:{localId}:{AssetDatabase.GetAssetDependencyHash(AssetDatabase.GUIDToAssetPath(guid))}")
+                : SessionOnlyHash(o);
 
         /// <summary>中身を読めないもの用の、このセッションだけで有効なハッシュ。</summary>
         public static ulong SessionOnlyHash(UnityEngine.Object o) => Combine(SessionSalt, (ulong)(uint)o.GetInstanceID());

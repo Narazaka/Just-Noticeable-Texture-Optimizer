@@ -98,5 +98,23 @@ Shader "Hidden/Jnto"
             float4 frag(v2f i) : SV_Target { return _MainTex.SampleLevel(sampler_linear_clamp, i.uv, 0); }
             ENDCG
         }
+
+        // 4: 左上の領域の 4x4 ごとの平均
+        Pass
+        {
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            float4 frag(v2f i) : SV_Target
+            {
+                int2 origin = int2(i.pos.xy) * 4;
+                float4 sum = 0;
+                for (int y = 0; y < 4; y++)
+                for (int x = 0; x < 4; x++)
+                    sum += _MainTex.Load(int3(origin + int2(x, y), 0));
+                return sum / 16;
+            }
+            ENDCG
+        }
     }
 }

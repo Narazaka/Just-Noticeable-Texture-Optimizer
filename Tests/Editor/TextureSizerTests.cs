@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using nadena.dev.ndmf;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
@@ -65,7 +66,7 @@ public class TextureSizerTests
     {
         var o = GameObject.CreatePrimitive(PrimitiveType.Quad);
         o.transform.SetParent(parent != null ? parent : _root.transform, false);
-        o.transform.localScale = Vector3.one * size;
+        o.transform.localScale = new Vector3(size, size / 4f, size);
         var r = o.GetComponent<MeshRenderer>();
         r.sharedMaterial = m;
         return r;
@@ -139,8 +140,9 @@ public class TextureSizerTests
         Assert.AreEqual((3, 0), (d[a].Drop, d[b].Drop));
     }
 
-    [Test]
-    public void Joint_check_steps_back()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Joint_check_steps_back(bool swapped)
     {
         var shader = Keep(ShaderUtil.CreateShaderAsset(@"Shader ""Hidden/JntoTestAverage"" { Properties { _T1 ("""", 2D) = """" {} _T2 ("""", 2D) = """" {} } SubShader { Pass { CGPROGRAM
 #pragma vertex vert_img
@@ -161,13 +163,50 @@ ENDCG } } }"));
             Assert.Greater(single.Drop, 0, "1 枚だけなら縮められる強さが見つからない");
 
             m.SetTexture("_T2", b);
-            Plate(m);
-            var d = Run().decisions;
+            var clips = new List<ClipEdits>();
+            if (swapped)
+            {
+                clips.Add(new ClipEdits());
+                clips[0].Swaps.Add((Plate(Unlit(Gradient())), 0, m));
+            }
+            else Plate(m);
+            var d = Run(null, clips.ToArray()).decisions;
             Assert.AreEqual(1, new[] { a, b }.Count(t => d[t].Reason == DecisionReason.SteppedBack));
             Assert.AreEqual(1, new[] { a, b }.Count(t => d[t].Drop > 0));
             return;
         }
         Assert.Fail("しきい値に近い強さが見つからない");
+    }
+
+    [Test]
+    public void Editing_a_material_while_running_does_not_poison_the_cache()
+    {
+        var t = Gradient();
+        var m = Unlit(t);
+        Plate(m);
+        var expected = Run(ScoreCache.Load(Path.Combine(_directory, "clean"))).decisions[t].Difference;
+        var cache = ScoreCache.Load(_directory);
+        using (var sizer = new TextureSizer(_root, new ClipEdits[0], cache))
+        {
+            m.mainTextureScale = new Vector2(7f, 7f);
+            for (var run = sizer.Run(); run.MoveNext();) { }
+        }
+        m.mainTextureScale = Vector2.one;
+        var after = Run(cache);
+        Assert.AreEqual((0, expected), (after.rendered, after.decisions[t].Difference));
+    }
+
+    [Test]
+    public void Exclusion_follows_textures_replaced_during_the_build()
+    {
+        Texture2D original = Gradient(), replaced = Gradient();
+        Plate(Unlit(replaced));
+        _root.GetComponent<TextureOptimizer>().ExcludeList.Add(original);
+        using (new ObjectRegistryScope(new ObjectRegistry(_root.transform)))
+        {
+            ObjectRegistry.RegisterReplacedObject(original, replaced);
+            Assert.AreEqual(DecisionReason.Excluded, Run().decisions[replaced].Reason);
+        }
     }
 
     [Test]
@@ -266,6 +305,20 @@ ENDCG } } }"));
     }
 
 #if JNTO_LILTOON
+    [Test]
+    public void Invisible_until_animated_is_measured_in_the_animated_state()
+    {
+        var t = Stripes();
+        var m = Unlit(t, "Hidden/lilToonTransparent");
+        m.SetColor("_Color", new Color(1, 1, 1, 0));
+        var r = Plate(m);
+        Assert.AreEqual(DecisionReason.Undecided, Run().decisions[t].Reason);
+        var clip = new ClipEdits();
+        clip.Values.Add((r, "_Color.a", 1f));
+        var d = Run(null, clip).decisions[t];
+        Assert.AreEqual((0, DecisionReason.VisibleDifference), (d.Drop, d.Reason));
+    }
+
     [Test]
     public void Unused_goes_to_32()
     {

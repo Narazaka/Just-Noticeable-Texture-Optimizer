@@ -7,7 +7,6 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using Narazaka.VRChat.Jnto.Editor.Analysis;
 using Narazaka.VRChat.Jnto.Editor.Imaging;
-using Object = UnityEngine.Object;
 
 namespace Narazaka.VRChat.Jnto.Editor.Sizing
 {
@@ -40,8 +39,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             {
                 var m = _stage.MatrixOf(part);
                 for (int i = 0; i < 16; i++) w.Write((float)Math.Round(m[i], 4));
-                if (AssetDatabase.Contains(mesh)) w.Write(AssetHash(mesh));
-                else if (!mesh.isReadable) w.Write(ScoreCache.SessionOnlyHash(mesh));
+                if (AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(mesh)) is ModelImporter || !mesh.isReadable) w.Write(ScoreCache.AssetHash(mesh));
                 else
                 {
                     foreach (var v in mesh.vertices) Write(w, v);
@@ -73,7 +71,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             using (var w = new BinaryWriter(stream))
             {
                 w.Write(shader.name);
-                w.Write(AssetHash(shader));
+                w.Write(ScoreCache.AssetHash(shader));
                 w.Write(m.renderQueue);
                 w.Write(string.Join(" ", m.shaderKeywords.OrderBy(k => k)));
                 for (int i = 0; i < shader.GetPropertyCount(); i++)
@@ -105,11 +103,6 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
                 return _materials[m] = ScoreCache.Hash(stream.ToArray());
             }
         }
-
-        static ulong AssetHash(Object asset)
-            => AssetDatabase.TryGetGUIDAndLocalFileIdentifier(asset, out var guid, out long localId)
-                ? ScoreCache.Hash($"{guid}:{localId}:{AssetDatabase.GetAssetDependencyHash(AssetDatabase.GUIDToAssetPath(guid))}")
-                : ScoreCache.SessionOnlyHash(asset);
 
         static void Write(BinaryWriter w, Vector3 v) { w.Write(v.x); w.Write(v.y); w.Write(v.z); }
     }

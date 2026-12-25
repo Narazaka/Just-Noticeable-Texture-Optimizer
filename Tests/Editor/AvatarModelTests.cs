@@ -89,7 +89,7 @@ public class AvatarModelTests
         Texture2D a = Tex(), b = Tex();
         var swapped = Unlit(b);
         var r = Part("a", Unlit(a));
-        Use(b, (u, _) => Assert.AreSame(swapped, u.Scenes.Single().Parts.Single().materials[0]), Clip(c => c.Swaps.Add((r, 0, swapped))));
+        Use(b, (u, _) => Assert.AreSame(b, u.Scenes.Single().Parts.Single().materials[0].mainTexture), Clip(c => c.Swaps.Add((r, 0, swapped))));
     }
 
     [Test]

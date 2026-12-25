@@ -29,12 +29,12 @@ namespace Narazaka.VRChat.Jnto.Tests.Editor
                 Object.DestroyImmediate(api);
             }
             var r = callbacks.Finished;
-            return r == null ? "no result" : $"{r.TestStatus} passed={r.PassCount} failed={r.FailCount} skipped={r.SkipCount} {r.Duration:F1}s\n{callbacks.Failures}";
+            return r == null ? "no result" : $"{r.TestStatus} passed={r.PassCount} failed={r.FailCount} skipped={r.SkipCount} {r.Duration:F1}s\n{callbacks.Notes}";
         }
 
         class Callbacks : ICallbacks
         {
-            public readonly StringBuilder Failures = new StringBuilder();
+            public readonly StringBuilder Notes = new StringBuilder();
             public ITestResultAdaptor Finished;
 
             public void RunStarted(ITestAdaptor testsToRun) { }
@@ -43,9 +43,11 @@ namespace Narazaka.VRChat.Jnto.Tests.Editor
 
             public void TestFinished(ITestResultAdaptor result)
             {
-                if (result.HasChildren || result.TestStatus == TestStatus.Passed) return;
+                if (result.HasChildren) return;
+                if (result.Duration > 3) Notes.AppendLine($"slow {result.Duration:F1}s {result.FullName}");
+                if (result.TestStatus == TestStatus.Passed) return;
                 var at = (result.StackTrace ?? "").Split('\n').FirstOrDefault(l => l.Contains(".cs:"));
-                Failures.AppendLine($"{result.TestStatus} {result.FullName}: {result.Message} {at}");
+                Notes.AppendLine($"{result.TestStatus} {result.FullName}: {result.Message} {at}");
             }
         }
     }

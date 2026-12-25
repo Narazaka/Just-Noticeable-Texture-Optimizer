@@ -64,6 +64,27 @@ public class TextureReadAnalyzerTests
         Assert.AreEqual(expected, TextureReadAnalyzer.Read(m, property, null));
     }
 
+    [TestCase("lilToon", "_BumpMap", ChannelMask.R, "_UseBumpMap")]
+    [TestCase("lilToon", "_AudioLinkMask", ChannelMask.B, "_UseAudioLink")]
+    [TestCase("Hidden/lilToonGem", "_SmoothnessTex", ChannelMask.R, null)]
+    [TestCase("Hidden/lilToonRefractionBlur", "_SmoothnessTex", ChannelMask.R, null)]
+    public void Channel_is_read(string shader, string property, ChannelMask channel, string enabled)
+    {
+        var m = Make(shader, property);
+        if (enabled != null) m.SetFloat(enabled, 1f);
+        if (property == "_AudioLinkMask") m.SetFloat("_AudioLinkUVMode", 4f);
+        Assert.AreNotEqual(ChannelMask.None, TextureReadAnalyzer.Read(m, property, null) & channel);
+    }
+
+    [Test]
+    public void Main2nd_dissolve_glow_is_read()
+    {
+        var m = Make("lilToon", "_Main2ndDissolveMask", ("_UseMain2ndTex", 1f), ("_Main2ndTexAlphaMode", 0f));
+        m.SetColor("_Color2nd", new Color(1, 1, 1, 0));
+        m.SetVector("_Main2ndDissolveParams", new Vector4(1, 0, .5f, .1f));
+        Assert.AreNotEqual(ChannelMask.None, TextureReadAnalyzer.Read(m, "_Main2ndDissolveMask", null));
+    }
+
     [Test]
     public void Enabled_feature_is_read()
         => Assert.AreNotEqual(ChannelMask.None, TextureReadAnalyzer.Read(Make("lilToon", "_BumpMap", ("_UseBumpMap", 1f), ("_BumpScale", 1f)), "_BumpMap", null));

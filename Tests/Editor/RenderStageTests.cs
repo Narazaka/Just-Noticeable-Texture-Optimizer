@@ -67,7 +67,7 @@ public class RenderStageTests
     public void Same_scene_has_zero_difference()
     {
         var m = Striped();
-        Assert.AreEqual(0f, Measure(Plate(.2f), m, m));
+        Assert.AreEqual(0f, Measure(Plate(.2f), m, m), 1e-4f);
     }
 
     [Test]
@@ -80,6 +80,24 @@ public class RenderStageTests
         float full = Measure(Plate(.4f), Flat(.8f), Flat(.7f)), small = Measure(Plate(.05f), Flat(.8f), Flat(.7f));
         Assert.Less(small, full * .3f);
         Assert.Greater(small, 0f);
+    }
+
+    [Test]
+    public void Small_part_of_a_large_avatar_measures_the_same()
+    {
+        var small = Plate(.2f);
+        var a = Striped();
+        var b = Flat(.8f);
+        float alone = Measure(small, a, b);
+        using (var stage = new RenderStage(_root.transform))
+        {
+            stage.Add(Plate(1.5f));
+            int part = stage.Add(small);
+            using (var x = stage.Shoot(new[] { (part, new[] { a }) }))
+            using (var y = stage.Shoot(new[] { (part, new[] { b }) }))
+                Assert.AreEqual(alone, RenderStage.Difference(x, y), alone * .001f);
+        }
+        Assert.Greater(alone, 0f);
     }
 
     [Test]

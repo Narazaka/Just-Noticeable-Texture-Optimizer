@@ -121,7 +121,8 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             {
                 key = ScoreCache.Combine(ScoreCache.ContentHash(t), (ulong)width, (ulong)height, (ulong)format);
                 var blob = cache.LoadBlob(key);
-                if (blob != null) return FromRaw(t, width, height, format, FullMipCount(width, height), blob, 0);
+                if (blob != null && (IsCrunched(format) || blob.LongLength == Bytes(width, height, format, FullMipCount(width, height))))
+                    return FromRaw(t, width, height, format, FullMipCount(width, height), blob, 0);
             }
             var small = JntoShader.Downscale(t, width, height, RenderTextureFormat.ARGB32, ReadWrite(t));
             var o = new Texture2D(width, height, TextureFormat.RGBA32, true, !t.isDataSRGB);
@@ -131,7 +132,15 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             RenderTexture.active = active;
             RenderTexture.ReleaseTemporary(small);
             o.Apply(true);
-            if (format != TextureFormat.RGBA32) EditorUtility.CompressTexture(o, format, TextureCompressionQuality.Normal);
+            if (IsBlock(format)) EditorUtility.CompressTexture(o, format, TextureCompressionQuality.Normal);
+            else if (format != TextureFormat.RGBA32)
+            {
+                var converted = new Texture2D(width, height, format, true, !t.isDataSRGB);
+                converted.SetPixels32(o.GetPixels32());
+                converted.Apply(true);
+                Object.DestroyImmediate(o);
+                o = converted;
+            }
             cache?.StoreBlob(key, o.GetRawTextureData());
             return o;
         }

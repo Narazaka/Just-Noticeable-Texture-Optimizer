@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using nadena.dev.ndmf;
 using UnityEngine;
 using VRC.SDK3.Avatars.Components;
 using Narazaka.VRChat.Jnto.Editor.Analysis;
@@ -60,7 +61,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             }
             foreach (var o in root.GetComponentsInChildren<TextureOptimizer>(true).SelectMany(c => c.ExcludeList))
             {
-                if (o is Texture t) _excludedTextures.Add(t);
+                if (o is Texture t) _excludedTextures.Add(ObjectRegistry.GetReference(t).Object is Texture original ? original : t);
                 var target = o is GameObject g ? g : o is Component c ? c.gameObject : null;
                 if (target != null) _excludedRenderers.UnionWith(target.GetComponentsInChildren<Renderer>(true));
             }
@@ -101,9 +102,9 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             while (pending.Count > 0)
             {
                 var part = pending.Dequeue();
-                foreach (var changed in CheckTogether(part, byTexture))
+                foreach (var changed in part.Variants.SelectMany(m => CheckTogether(part, m, byTexture)).Distinct().ToList())
                     foreach (var other in _model.Parts)
-                        if (other != part && other.Id >= 0 && !pending.Contains(other) && TexturesOf(other.Materials).Contains(changed)) pending.Enqueue(other);
+                        if (other != part && other.Id >= 0 && !pending.Contains(other) && TexturesOf(other.Variants.SelectMany(m => m)).Contains(changed)) pending.Enqueue(other);
                 if (first-- > 0) Processed++;
                 yield return null;
             }
@@ -112,7 +113,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         TextureDecision Decide(TextureUse use)
         {
             var t = use.Texture;
-            if (_excludedTextures.Contains(t) || use.Renderers.Overlaps(_excludedRenderers)) return Keep(use, DecisionReason.Excluded);
+            if (_excludedTextures.Contains(t) || ObjectRegistry.GetReference(t).Object is Texture original && _excludedTextures.Contains(original) || use.Renderers.Overlaps(_excludedRenderers)) return Keep(use, DecisionReason.Excluded);
             if (_face != null && use.Renderers.Contains(_face)) return Keep(use, DecisionReason.Face);
             if (!TextureShrinker.Supported(t)) return Keep(use, DecisionReason.Unsupported);
 
@@ -120,7 +121,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             var read = use.Read;
             if (read == ChannelMask.None)
             {
-                scenes = new[] { DefaultScene(t) }.Where(s => s.Parts.Count > 0).ToList();
+                scenes = _model.ScenesContaining(t).ToList();
                 if (!HasEffect(scenes, t)) return Within(use, HiddenSize, DecisionReason.Unused);
                 read = ChannelMask.RGBA;
             }
@@ -131,35 +132,39 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             int limit = TextureShrinker.MaxDrop(t, VisibleMinSize, VisibleMaxDrop);
             int undecidedDrop = TextureShrinker.MaxDrop(t, UndecidedSize, int.MaxValue);
             if (use.OutsideMesh) limit = Mathf.Min(limit, undecidedDrop);
-            int best = 0;
-            var reason = DecisionReason.SmallestTried;
-            using (var candidates = new CandidateSet(t => (Texture2D)FullyLoaded(t)))
+            var (best, difference, reason) = Choose(scenes, t, limit, threshold);
+            if (limit == 0 || best < limit || difference >= NoEffect || HasEffect(scenes, t)) return Dropped(use, best, difference, reason);
+
+            var animated = _model.AnimatedScenes(t).Where(s => HasEffect(new[] { s }, t)).ToList();
+            if (animated.Count == 0) return Dropped(use, Mathf.Min(best, undecidedDrop), difference, DecisionReason.Undecided);
+            (best, difference, reason) = Choose(animated, t, limit, threshold);
+            return Dropped(use, best, difference, reason);
+        }
+
+        /// <summary>どの状態でも違いがしきい値未満になる最大の段。</summary>
+        (int drop, float difference, DecisionReason reason) Choose(IReadOnlyList<SceneState> scenes, Texture2D t, int limit, float threshold)
+        {
+            float difference = 0f;
+            using (var candidates = new CandidateSet(x => (Texture2D)FullyLoaded(x)))
                 for (int drop = 1; drop <= limit; drop++)
                 {
                     float score = 0f;
                     foreach (var scene in scenes)
                         if (score < threshold) score = Mathf.Max(score, Score(scene, t, (ulong)drop, () => candidates.Get(t, drop)));
                     _scores[(t, drop)] = score;
-                    if (score >= threshold)
-                    {
-                        reason = DecisionReason.VisibleDifference;
-                        break;
-                    }
-                    best = drop;
+                    if (score >= threshold) return (drop - 1, difference, DecisionReason.VisibleDifference);
+                    difference = score;
                 }
-            float difference = best > 0 ? _scores[(t, best)] : 0f;
-            if (limit > 0 && best == limit && difference < NoEffect && !HasEffect(scenes, t))
-                return Dropped(use, Mathf.Min(best, undecidedDrop), difference, DecisionReason.Undecided);
-            return Dropped(use, best, difference, reason);
+            return (limit, difference, DecisionReason.SmallestTried);
         }
 
         /// <summary>部位のテクスチャをまとめて縮めて確かめ、違いが見えるうちは戻す。戻したテクスチャを返す。</summary>
-        List<Texture2D> CheckTogether(AvatarPart part, Dictionary<Texture2D, TextureDecision> decisions)
+        List<Texture2D> CheckTogether(AvatarPart part, Material[] materials, Dictionary<Texture2D, TextureDecision> decisions)
         {
             var steppedBack = new List<Texture2D>();
             var scene = new SceneState();
-            scene.Parts.Add((part.Id, part.Materials));
-            var visible = TexturesOf(part.Materials).Where(decisions.ContainsKey).Select(t => decisions[t])
+            scene.Parts.Add((part.Id, materials));
+            var visible = TexturesOf(materials).Where(decisions.ContainsKey).Select(t => decisions[t])
                 .Where(d => d.Reason == DecisionReason.VisibleDifference || d.Reason == DecisionReason.SmallestTried || d.Reason == DecisionReason.SteppedBack).ToList();
             using (var candidates = new CandidateSet(t => (Texture2D)FullyLoaded(t)))
                 while (true)
@@ -199,7 +204,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         float Score(SceneState scene, List<(Texture2D texture, ulong tag, Func<Texture> replacement)> replacements)
         {
             ulong sceneHash = _hasher.Of(scene);
-            ulong key = ScoreCache.Combine(replacements.OrderBy(r => _hasher.Of(r.texture)).SelectMany(r => new[] { _hasher.Of(r.texture), r.tag }).Prepend(sceneHash).Prepend(AlgorithmVersion).ToArray());
+            ulong key = ScoreCache.Combine(replacements.OrderBy(r => _hasher.Of(r.texture)).SelectMany(r => new[] { _hasher.Of(r.texture), r.tag, Placement(scene, r.texture) }).Prepend(sceneHash).Prepend(AlgorithmVersion).ToArray());
             if (_cache.TryGet(key, out var score)) return score;
 
             var reference = Reference(scene, sceneHash);
@@ -263,12 +268,12 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             return loaded;
         }
 
-        SceneState DefaultScene(Texture2D t)
+        /// <summary>scene のどこに texture が入っているか。同じ中身のテクスチャが複数あるときに鍵を分ける。</summary>
+        static ulong Placement(SceneState scene, Texture2D texture)
         {
-            var scene = new SceneState();
-            foreach (var part in _model.Parts)
-                if (part.Id >= 0 && TexturesOf(part.Materials).Contains(t)) scene.Parts.Add((part.Id, part.Materials));
-            return scene;
+            var places = scene.Parts.OrderBy(p => p.part).SelectMany((p, i) => p.materials.SelectMany((m, slot) =>
+                m == null ? Enumerable.Empty<string>() : TextureReadAnalyzer.TextureProperties(m).Where(name => m.GetTexture(name) == texture).Select(name => $"{i}.{slot}.{name}")));
+            return ScoreCache.Hash(string.Join(";", places));
         }
 
         float ThresholdOf(TextureUse use) => use.Renderers.Where(_thresholds.ContainsKey).Min(r => _thresholds[r]);

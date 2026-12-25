@@ -49,6 +49,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
         readonly Vector3 _rootPosition;
         readonly Quaternion _rootRotation;
         readonly List<Part> _parts = new List<Part>();
+        RenderTexture _target;
 
         public RenderStage(Transform root)
         {
@@ -62,6 +63,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             _camera = NewObject("Camera").AddComponent<Camera>();
             _camera.scene = _scene;
             _camera.enabled = false;
+            _camera.allowHDR = false;
             _camera.orthographic = true;
             _camera.nearClipPlane = 0.05f;
             _camera.clearFlags = CameraClearFlags.SolidColor;
@@ -80,6 +82,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             foreach (var p in _parts)
                 if (p.OwnsMesh) Object.DestroyImmediate(p.Mesh);
             _parts.Clear();
+            if (_target != null) Object.DestroyImmediate(_target);
             EditorSceneManager.ClosePreviewScene(_scene);
         }
 
@@ -108,6 +111,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             var renderer = o.AddComponent<MeshRenderer>();
             renderer.enabled = false;
             _parts.Add(new Part { Renderer = renderer, Mesh = mesh, OwnsMesh = ownsMesh });
+            if (_target != null) Object.DestroyImmediate(_target);
             return _parts.Count - 1;
         }
 
@@ -175,26 +179,45 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
 
         RenderTexture RenderView(Bounds bounds, float yaw)
         {
-            var size = bounds.size * 100f;
-            float width = yaw % 180f == 0f ? size.x : size.z, depth = yaw % 180f == 0f ? size.z : size.x;
-            float pixelsPerCm = Mathf.Min(PixelsPerCm, MaxPixels / (Mathf.Max(size.x, size.y, size.z) + 2f));
-            int Pixels(float cm) => Mathf.Clamp(Mathf.CeilToInt((cm + 2f) * pixelsPerCm / SizeUnit) * SizeUnit, SizeUnit, MaxPixels);
-            int w = Pixels(width), h = Pixels(size.y);
+            float pixelsPerCm = PixelsPerCmFor(bounds);
+            float width = yaw % 180f == 0f ? bounds.size.x : bounds.size.z, depth = yaw % 180f == 0f ? bounds.size.z : bounds.size.x;
+            int w = Pixels(width, pixelsPerCm), h = Pixels(bounds.size.y, pixelsPerCm);
 
             var rotation = Quaternion.Euler(0f, yaw, 0f);
-            float distance = Mathf.Max(5f, depth / 100f + 1f);
+            float distance = Mathf.Max(5f, depth + 1f);
             _camera.transform.SetPositionAndRotation(bounds.center - rotation * Vector3.forward * distance, rotation);
             _camera.farClipPlane = distance * 4f;
             _camera.orthographicSize = h / pixelsPerCm / 200f;
             _light.transform.rotation = rotation * Quaternion.Euler(30f, 35f, 0f);
 
-            var target = RenderTexture.GetTemporary(w, h, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB, 4);
+            var target = Target();
             _camera.targetTexture = target;
+            _camera.pixelRect = new Rect(0f, 0f, w, h);
             _camera.Render();
             _camera.targetTexture = null;
-            var view = JntoShader.Downscale(target, w / Downscale, h / Downscale, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
-            RenderTexture.ReleaseTemporary(target);
+            var view = RenderTexture.GetTemporary(w / Downscale, h / Downscale, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear);
+            Graphics.Blit(target, view, JntoShader.Material, JntoShader.PassAverage4);
             return view;
+        }
+
+        static float PixelsPerCmFor(Bounds bounds) => Mathf.Min(PixelsPerCm, MaxPixels / (Mathf.Max(bounds.size.x, bounds.size.y, bounds.size.z) * 100f + 2f));
+
+        static int Pixels(float meters, float pixelsPerCm) => Mathf.Clamp(Mathf.CeilToInt((meters * 100f + 2f) * pixelsPerCm / SizeUnit) * SizeUnit, SizeUnit, MaxPixels);
+
+        /// <summary>
+        /// 全部位が入る描画先。解放した描画先の GPU メモリはフレームの終わりまで戻らないので、
+        /// 大きさの違う描画先を作らず、これ 1 枚の一部に描く。
+        /// </summary>
+        RenderTexture Target()
+        {
+            if (_target != null) return _target;
+            var bounds = _parts[0].Renderer.bounds;
+            foreach (var p in _parts) bounds.Encapsulate(p.Renderer.bounds);
+            int w = Pixels(Mathf.Max(bounds.size.x, bounds.size.z), PixelsPerCm);
+            int h = Pixels(bounds.size.y, PixelsPerCm);
+            _target = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB) { antiAliasing = 4, hideFlags = HideFlags.HideAndDontSave };
+            if (!_target.Create()) throw new InvalidOperationException($"[JNTO] Failed to create a {w}x{h} render target. Free GPU memory and try again.");
+            return _target;
         }
 
         /// <summary>このシーンの環境光で、シェーダーのコンパイルを待ちながら実行する。</summary>

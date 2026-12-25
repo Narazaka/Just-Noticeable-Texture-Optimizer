@@ -72,25 +72,30 @@ namespace Narazaka.VRChat.Jnto.Editor.Analysis
                 Object.DestroyImmediate(probe);
             }
 #endif
+            // _UseReflection に関係なく読むパスがある
+            if (m.shader.name.Contains("Gem") || m.shader.name.Contains("Refraction")) unused.Remove("_SmoothnessTex");
             bool Zero(string name) => !m.HasProperty(name) || m.GetFloat(name) == 0f && !animated.Contains(name);
             bool ZeroIfPresent(string name) => m.HasProperty(name) && Zero(name);
             bool Clear(string color) => m.HasProperty(color) && m.GetColor(color).a == 0f && !animated.Contains(color);
+            bool Is(string name, params float[] values) => m.HasProperty(name) && (animated.Contains(name) || values.Contains(m.GetFloat(name)));
+            bool NoDissolve(string vector) => !m.HasProperty(vector) || m.GetVector(vector).x == 0f && !animated.Contains(vector);
             var opaque = IsOpaque(m);
 
+            if (!Zero("_UseAudioLink") && (Is("_AudioLinkUVMode", 3f, 4f) || Is("_AudioLinkVertexUVMode", 3f))) unused.Remove("_AudioLinkMask");
             if (opaque || Zero("_AlphaMaskMode")) unused.Add("_AlphaMask");
             if (Zero("_MatCapCustomNormal")) unused.Add("_MatCapBumpMap");
             if (Zero("_MatCap2ndCustomNormal")) unused.Add("_MatCap2ndBumpMap");
             if (Zero("_UseBacklight")) unused.Add("_BacklightColorTex");
             if (Zero("_EmissionUseGrad")) unused.Add("_EmissionGradTex");
             if (Zero("_Emission2ndUseGrad")) unused.Add("_Emission2ndGradTex");
-            if (opaque || !m.HasProperty("_DissolveParams") || m.GetVector("_DissolveParams").x == 0f && !animated.Contains("_DissolveParams"))
+            if (opaque || NoDissolve("_DissolveParams"))
                 unused.UnionWith(new[] { "_DissolveMask", "_DissolveNoiseMask" });
             if (ZeroIfPresent("_BumpScale")) unused.Add("_BumpMap");
             if (ZeroIfPresent("_Bump2ndScale")) unused.UnionWith(new[] { "_Bump2ndMap", "_Bump2ndScaleMask" });
             foreach (var layer in new[] { "_MatCap", "_MatCap2nd", "_Emission", "_Emission2nd" })
                 if (ZeroIfPresent(layer + "Blend")) unused.UnionWith(properties.Where(p => LayerOf(p) == layer));
-            if (Clear("_Color2nd") && Zero("_Main2ndTexAlphaMode")) unused.UnionWith(properties.Where(p => p.StartsWith("_Main2nd")));
-            if (Clear("_Color3rd") && Zero("_Main3rdTexAlphaMode")) unused.UnionWith(properties.Where(p => p.StartsWith("_Main3rd")));
+            if (Clear("_Color2nd") && Zero("_Main2ndTexAlphaMode") && NoDissolve("_Main2ndDissolveParams")) unused.UnionWith(properties.Where(p => p.StartsWith("_Main2nd")));
+            if (Clear("_Color3rd") && Zero("_Main3rdTexAlphaMode") && NoDissolve("_Main3rdDissolveParams")) unused.UnionWith(properties.Where(p => p.StartsWith("_Main3rd")));
             return unused;
         }
 

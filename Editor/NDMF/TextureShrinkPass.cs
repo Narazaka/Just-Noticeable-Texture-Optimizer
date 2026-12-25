@@ -3,6 +3,7 @@ using System.Linq;
 using nadena.dev.ndmf;
 using nadena.dev.ndmf.animator;
 using UnityEngine;
+using UnityEngine.Rendering;
 using Narazaka.VRChat.Jnto.Editor.Analysis;
 using Narazaka.VRChat.Jnto.Editor.Reporting;
 using Narazaka.VRChat.Jnto.Editor.Sizing;
@@ -18,6 +19,11 @@ namespace Narazaka.VRChat.Jnto.Editor
         {
             var root = ctx.AvatarRootObject;
             if (root.GetComponentInChildren<TextureOptimizer>(true) == null) return;
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+            {
+                Debug.LogWarning("[JNTO] Skipped: textures are measured by rendering, which needs a graphics device (remove -nographics).");
+                return;
+            }
 
             var watch = System.Diagnostics.Stopwatch.StartNew();
             var services = ctx.Extension<AnimatorServicesContext>();

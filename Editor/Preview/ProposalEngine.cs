@@ -22,7 +22,16 @@ namespace Narazaka.VRChat.Jnto.Editor.Preview
     public class ProposalEngine
     {
         static ProposalEngine _instance;
-        public static ProposalEngine Instance => _instance ?? (_instance = new ProposalEngine());
+        public static ProposalEngine Instance
+        {
+            get
+            {
+                if (_instance != null) return _instance;
+                _instance = new ProposalEngine();
+                AssemblyReloadEvents.beforeAssemblyReload += _instance.CancelAll;
+                return _instance;
+            }
+        }
 
         static readonly TextureResult[] EmptyResults = new TextureResult[0];
 

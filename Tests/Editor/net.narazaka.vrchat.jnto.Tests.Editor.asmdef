@@ -13,6 +13,6 @@
   "precompiledReferences": [ "nunit.framework.dll", "VRCSDKBase.dll", "VRCSDK3A.dll" ],
   "defineConstraints": [ "UNITY_INCLUDE_TESTS" ],
   "versionDefines": [
-    { "name": "jp.lilxyzw.liltoon", "expression": "", "define": "JNTO_LILTOON" }
+    { "name": "jp.lilxyzw.liltoon", "expression": "1.8.3", "define": "JNTO_LILTOON" }
   ]
 }

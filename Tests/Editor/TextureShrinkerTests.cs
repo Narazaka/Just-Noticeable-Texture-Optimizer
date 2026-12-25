@@ -108,6 +108,75 @@ public class TextureShrinkerTests
     }
 
     [Test]
+    public void Broken_cache_file_is_rebuilt()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        try
+        {
+            var t = Noise(64, 64, TextureFormat.RGBA32);
+            var expected = TextureShrinker.RawData(Keep(TextureShrinker.Build(t, 32, 32, ScoreCache.Load(directory))));
+            var file = Directory.GetFiles(Path.Combine(directory, "blobs")).Single();
+            File.WriteAllBytes(file, File.ReadAllBytes(file).Take(100).ToArray());
+            CollectionAssert.AreEqual(expected, TextureShrinker.RawData(Keep(TextureShrinker.Build(t, 32, 32, ScoreCache.Load(directory)))));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Test]
+    public void Single_channel_without_mips_survives_the_cache()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        try
+        {
+            var t = Keep(new Texture2D(64, 64, TextureFormat.R8, false, true));
+            t.SetPixels32(Enumerable.Range(0, 4096).Select(i => new Color32((byte)(i / 64 * 4), 0, 0, 255)).ToArray());
+            t.Apply();
+            var cache = ScoreCache.Load(directory);
+            var first = Keep(TextureShrinker.Build(t, 32, 32, cache));
+            Assert.AreEqual((32, TextureFormat.R8), (first.width, first.format));
+            var data = TextureShrinker.RawData(first);
+            Assert.AreEqual(4 * 31, data[31 * 32] / 2, 3);
+            CollectionAssert.AreEqual(data, TextureShrinker.RawData(Keep(TextureShrinker.Build(t, 32, 32, cache))));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Test]
+    public void Generated_assets_with_same_content_share_a_hash()
+    {
+        const string a = "Assets/__jnto_a.asset", b = "Assets/__jnto_b.asset";
+        try
+        {
+            var t = Noise(64, 64, TextureFormat.DXT1);
+            AssetDatabase.CreateAsset(Object.Instantiate(t), a);
+            AssetDatabase.CreateAsset(Object.Instantiate(t), b);
+            Assert.AreEqual(ScoreCache.ContentHash(AssetDatabase.LoadAssetAtPath<Texture2D>(a)), ScoreCache.ContentHash(AssetDatabase.LoadAssetAtPath<Texture2D>(b)));
+        }
+        finally
+        {
+            AssetDatabase.DeleteAsset(a);
+            AssetDatabase.DeleteAsset(b);
+        }
+    }
+
+    [Test]
+    public void Two_caches_keep_each_others_scores()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        try
+        {
+            ScoreCache a = ScoreCache.Load(directory), b = ScoreCache.Load(directory);
+            a.Set(1, 1f);
+            a.Save();
+            b.Set(2, 2f);
+            b.Save();
+            var merged = ScoreCache.Load(directory);
+            Assert.IsTrue(merged.TryGet(1, out _) && merged.TryGet(2, out _));
+        }
+        finally { Directory.Delete(directory, true); }
+    }
+
+    [Test]
     public void Build_without_mips()
     {
         var o = Keep(TextureShrinker.Build(Noise(64, 64, TextureFormat.DXT1, mips: false), 32, 32));

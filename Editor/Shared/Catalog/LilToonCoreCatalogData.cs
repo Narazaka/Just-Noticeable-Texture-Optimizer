@@ -80,13 +80,12 @@ namespace Narazaka.VRChat.Jnto.Editor.Shared
             // _ShadowBorderMask: LIL_SAMPLE_2D → uses .r/.g/.b for 3 shadow layer AO shifts
             // Seed was SingleChannel+R but hlsl uses RGB → corrected to Color+RGB
             ColorRgb("_ShadowBorderMask",     "Includes/lil_common_frag.hlsl:1006");
-            // _AudioLinkMask: LIL_SAMPLE_2D → audioLinkMask (float4); uses .r (delay/strength) and .g (band) only
-            // Seed was Color+RGBA but hlsl only uses R|G → corrected; Color usage prevents BC4 candidate
-            Table.Add((null, "_AudioLinkMask"), new LilToonPropertyInfo(ShaderUsage.Color, R | G, "Includes/lil_common_frag.hlsl:661"));
+            // _AudioLinkMask: .r (delay/strength), .g (band), .b (audioLinkValue への乗算)
+            ColorRgb("_AudioLinkMask",        "Includes/lil_common_frag.hlsl:661, 705");
 
-            // --- Normal + DXT5nm (.ag 参照) ----
-            void NormalAG(string prop, string evidence) => Table.Add((null, prop), new LilToonPropertyInfo(ShaderUsage.Normal, A | G, evidence));
-            // _BumpMap: LIL_SAMPLE_2D_ST → lilUnpackNormalScale uses .ag (DXT5nm path)
+            // --- Normal (lilUnpackNormalScale: normalTex.a *= normalTex.r のあと .ag 参照) ----
+            void NormalAG(string prop, string evidence) => Table.Add((null, prop), new LilToonPropertyInfo(ShaderUsage.Normal, R | A | G, evidence));
+            // _BumpMap: LIL_SAMPLE_2D_ST → lilUnpackNormalScale
             NormalAG("_BumpMap",             "Includes/lil_common_frag.hlsl:569");
             // _Bump2ndMap: same pattern
             NormalAG("_Bump2ndMap",          "Includes/lil_common_frag.hlsl:592");
@@ -206,11 +205,11 @@ namespace Narazaka.VRChat.Jnto.Editor.Shared
             // _FurVectorTex: LIL_SAMPLE_2D_LOD(_FurVectorTex, ...) → lilUnpackNormalScale(tex, _FurVectorScale)
             //   lilUnpackNormalScale: DXT5nm path → .ag used (normalTex.a *= normalTex.r → .a and .r involved;
             //     normalTex.ag * 2 - 1). Non-DXT5nm path → .rgb used.
-            //   Union across both paths: A|G (same treatment as _BumpMap → NormalAG).
+            //   R|G|A (same treatment as _BumpMap → NormalAG).
             //   (lil_common_vert_fur.hlsl:172 + lil_common_functions.hlsl:166-181)
             FurEntry("_FurVectorTex",
-                new LilToonPropertyInfo(ShaderUsage.Normal, A | G,
-                    "Includes/lil_common_vert_fur.hlsl:172 → lilUnpackNormalScale .ag (DXT5nm, same as _BumpMap); lil_common_functions.hlsl:176"));
+                new LilToonPropertyInfo(ShaderUsage.Normal, R | A | G,
+                    "Includes/lil_common_vert_fur.hlsl:172 → lilUnpackNormalScale .rag (DXT5nm, same as _BumpMap); lil_common_functions.hlsl:176"));
 
             // -----------------------------------------------------------------------
             // Lite variant audit (Task 17)

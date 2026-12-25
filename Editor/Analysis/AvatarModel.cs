@@ -19,7 +19,10 @@ namespace Narazaka.VRChat.Jnto.Editor.Analysis
         public Renderer Renderer;
         /// <summary>RenderStage での番号。描けない部位は -1。</summary>
         public int Id;
+        /// <summary>普段の素材 (収集した時点の写し)。</summary>
         public Material[] Materials;
+        /// <summary>普段の素材と、アニメーションで差し替わる・見えるようになる素材の組。</summary>
+        public readonly List<Material[]> Variants = new List<Material[]>();
         /// <summary>アニメーションで動く素材プロパティ名。</summary>
         public readonly HashSet<string> Animated = new HashSet<string>();
     }
@@ -47,7 +50,10 @@ namespace Narazaka.VRChat.Jnto.Editor.Analysis
         readonly Dictionary<Texture2D, TextureUse> _textures = new Dictionary<Texture2D, TextureUse>();
         readonly Dictionary<(Material, AvatarPart), Dictionary<string, ChannelMask>> _possibleReads = new Dictionary<(Material, AvatarPart), Dictionary<string, ChannelMask>>();
         readonly Dictionary<Material, Dictionary<string, ChannelMask>> _reads = new Dictionary<Material, Dictionary<string, ChannelMask>>();
+        readonly Dictionary<Material, Material> _snapshots = new Dictionary<Material, Material>();
         readonly List<Material> _ownedMaterials = new List<Material>();
+        readonly IReadOnlyList<ClipEdits> _clips;
+        readonly Dictionary<Renderer, AvatarPart> _partOf;
 
         public IReadOnlyCollection<TextureUse> Textures => _textures.Values;
 
@@ -57,21 +63,59 @@ namespace Narazaka.VRChat.Jnto.Editor.Analysis
             foreach (var r in root.GetComponentsInChildren<Renderer>(true))
             {
                 if (IsEditorOnly(r.transform, root.transform)) continue;
-                Parts.Add(new AvatarPart { Renderer = r, Id = Stage.Add(r), Materials = r.sharedMaterials });
+                var part = new AvatarPart { Renderer = r, Id = Stage.Add(r), Materials = r.sharedMaterials.Select(Snapshot).ToArray() };
+                part.Variants.Add(part.Materials);
+                Parts.Add(part);
             }
-            var partOf = Parts.ToDictionary(p => p.Renderer);
+            _clips = clips;
+            _partOf = Parts.ToDictionary(p => p.Renderer);
             foreach (var clip in clips)
                 foreach (var (renderer, property, _) in clip.Values)
-                    if (partOf.TryGetValue(renderer, out var part)) part.Animated.Add(BaseName(property));
+                    if (_partOf.TryGetValue(renderer, out var part)) part.Animated.Add(BaseName(property));
 
             CollectBase();
-            foreach (var clip in clips) CollectClip(clip, partOf);
+            foreach (var clip in clips) CollectClip(clip);
         }
 
         public void Dispose()
         {
-            foreach (var m in _ownedMaterials) Object.DestroyImmediate(m);
+            foreach (var m in _ownedMaterials.Concat(_snapshots.Values)) Object.DestroyImmediate(m);
             Stage.Dispose();
+        }
+
+        /// <summary>
+        /// texture を使う部位の素材の数値を動かすクリップごとの状態。
+        /// 普段は見た目に出ないテクスチャが、動かした状態で現れるかを調べるのに使う。
+        /// </summary>
+        public IEnumerable<SceneState> AnimatedScenes(Texture2D texture)
+        {
+            foreach (var clip in _clips)
+            {
+                var scene = new SceneState();
+                foreach (var values in clip.Values.ToLookup(v => v.renderer))
+                {
+                    if (!_partOf.TryGetValue(values.Key, out var part) || part.Id < 0) continue;
+                    var materials = Apply(part, clip);
+                    if (materials.Any(m => m != null && Reads(m, texture))) scene.Parts.Add((part.Id, materials));
+                }
+                if (scene.Parts.Count > 0) yield return scene;
+            }
+        }
+
+        /// <summary>texture が入っている素材を、読まれるかどうかに関係なく部位ごとに描く状態。</summary>
+        public IEnumerable<SceneState> ScenesContaining(Texture2D texture)
+        {
+            foreach (var part in Parts)
+            {
+                if (part.Id < 0) continue;
+                foreach (var materials in part.Variants)
+                {
+                    if (!materials.Any(m => m != null && TexturesOf(m).Contains(texture))) continue;
+                    var scene = new SceneState();
+                    scene.Parts.Add((part.Id, materials));
+                    yield return scene;
+                }
+            }
         }
 
         void CollectBase()
@@ -85,41 +129,59 @@ namespace Narazaka.VRChat.Jnto.Editor.Analysis
             }
         }
 
-        void CollectClip(ClipEdits clip, Dictionary<Renderer, AvatarPart> partOf)
+        void CollectClip(ClipEdits clip)
         {
             var scenes = new Dictionary<Texture2D, SceneState>();
             var swaps = clip.Swaps.ToLookup(s => s.renderer);
-            var values = clip.Values.ToLookup(v => v.renderer);
-            foreach (var renderer in swaps.Select(g => g.Key).Union(values.Select(g => g.Key)))
+            foreach (var renderer in clip.Swaps.Select(s => s.renderer).Union(clip.Values.Select(v => v.renderer)))
             {
-                if (!partOf.TryGetValue(renderer, out var part)) continue;
-                var materials = (Material[])part.Materials.Clone();
+                if (!_partOf.TryGetValue(renderer, out var part)) continue;
                 foreach (var (_, slot, material) in swaps[renderer])
-                {
-                    if (slot >= materials.Length) continue;
-                    materials[slot] = material;
-                    foreach (var _u in Register(part, material)) { }
-                }
+                    if (slot < part.Materials.Length) Register(part, Snapshot(material));
                 if (part.Id < 0) continue;
                 bool changesReads = part.Materials.Any(m => m != null && HasHiddenTexture(m, part));
                 if (!swaps[renderer].Any() && !changesReads) continue;
 
-                var edited = materials.Select(m => m == null ? null : WithValues(m, values[renderer])).ToArray();
+                var edited = Apply(part, clip);
+                bool used = swaps[renderer].Any();
                 for (int i = 0; i < edited.Length; i++)
                 {
                     if (edited[i] == null) continue;
-                    bool swapped = materials[i] != part.Materials[i];
+                    bool swapped = swaps[renderer].Any(s => s.slot == i);
                     foreach (var texture in TexturesOf(edited[i]))
-                        if (Reads(edited[i], texture) && (swapped || !Reads(part.Materials[i], texture)))
-                            AddPart(scenes, _textures[texture], part, edited);
+                    {
+                        if (!Reads(edited[i], texture) || !swapped && Reads(part.Materials[i], texture)) continue;
+                        AddPart(scenes, _textures[texture], part, edited);
+                        used = true;
+                    }
                 }
+                if (used) part.Variants.Add(edited);
             }
+        }
+
+        /// <summary>クリップの差し替えと数値を加えた、部位の素材。</summary>
+        Material[] Apply(AvatarPart part, ClipEdits clip)
+        {
+            var materials = (Material[])part.Materials.Clone();
+            foreach (var (renderer, slot, material) in clip.Swaps)
+                if (renderer == part.Renderer && slot < materials.Length) materials[slot] = Snapshot(material);
+            var values = clip.Values.Where(v => v.renderer == part.Renderer).ToList();
+            return materials.Select(m => m == null ? null : WithValues(m, values)).ToArray();
+        }
+
+        /// <summary>計算中に編集されても影響を受けないよう、素材は写しを使う。</summary>
+        Material Snapshot(Material m)
+        {
+            if (m == null || m.shader == null) return null;
+            if (!_snapshots.TryGetValue(m, out var copy)) _snapshots[m] = copy = new Material(m) { hideFlags = HideFlags.HideAndDontSave };
+            return copy;
         }
 
         /// <summary>素材のテクスチャを登録し、対応する TextureUse を返す。</summary>
         List<TextureUse> Register(AvatarPart part, Material m)
         {
             var uses = new List<TextureUse>();
+            if (m == null) return uses;
             if (!_possibleReads.TryGetValue((m, part), out var reads))
                 _possibleReads[(m, part)] = reads = TextureReadAnalyzer.ReadAll(m, part.Animated);
             foreach (var kv in reads)
