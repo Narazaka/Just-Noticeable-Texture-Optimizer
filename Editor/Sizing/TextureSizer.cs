@@ -275,7 +275,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
             var t = d.Texture;
             if (use.OutsideMesh || d.Width % 4 != 0 || d.Height % 4 != 0) yield break;
             var format = TextureShrinker.OutputFormat(t, d.Width, d.Height);
-            if ((format == TextureFormat.DXT1 || format == TextureFormat.DXT5) && d.Reason != DecisionReason.FinerColor && d.Drop < TextureShrinker.MaxDrop(t, VisibleMinSize, VisibleMaxDrop))
+            if ((format == TextureFormat.DXT1 || format == TextureFormat.DXT5) && !use.Kinds.Contains("Mask") && d.Drop < TextureShrinker.MaxDrop(t, VisibleMinSize, VisibleMaxDrop))
                 yield return (d.Drop + 1, TextureFormat.BC7);
             bool crunched = format == TextureFormat.DXT5Crunched;
             if ((format == TextureFormat.DXT5 || format == TextureFormat.BC7 || crunched && d.Drop > 0) && !use.Kinds.Contains("Normal") && AlphaIsFree(use))
