@@ -166,6 +166,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
         /// 部位のテクスチャをまとめて縮めて確かめ、違いが見えるうちは 1 枚ずつ戻す。戻したテクスチャを返す。
         /// 増える容量の割に、許す違いを超えた分が最も減るものから戻し、最後に、戻さなくてよかったものを縮め直す。
         /// 1 枚でしきい値を超えて許したものがあれば、それより 1 割大きい違いまで許す。
+        /// しきい値の 1.5 倍までなら、32MB につきしきい値 1 つ分より違いが減らない戻し方はしない。
         /// </summary>
         List<Texture2D> CheckTogether(AvatarPart part, Material[] materials, Dictionary<Texture2D, TextureDecision> decisions)
         {
@@ -185,8 +186,10 @@ namespace Narazaka.VRChat.Jnto.Editor.Sizing
                 {
                     float together = Together(null, 0), limit = Limit();
                     if (together < limit) break;
-                    var move = visible.SelectMany(d => Enumerable.Range(0, d.Drop).Select(to => (d, to, gain: together - Mathf.Max(limit, Together(d, to)), added: SavedMegabytes(d.Texture, to, d.Drop))))
-                        .OrderByDescending(m => m.gain / m.added).First();
+                    var moves = visible.SelectMany(d => Enumerable.Range(0, d.Drop).Select(to => (d, to, gain: together - Mathf.Max(limit, Together(d, to)), added: SavedMegabytes(d.Texture, to, d.Drop))))
+                        .Where(m => together >= threshold * 1.5f || m.gain >= threshold * m.added / 32f).ToList();
+                    if (moves.Count == 0) break;
+                    var move = moves.OrderByDescending(m => m.gain / m.added).First();
                     SetDrop(move.d, move.to, ScoreAt(move.d.Texture, move.to), DecisionReason.SteppedBack);
                 }
                 foreach (var d in visible.Where(d => d.Drop < alone[d]).OrderByDescending(d => SavedMegabytes(d.Texture, d.Drop, alone[d])).ToList())
