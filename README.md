@@ -18,7 +18,13 @@ https://github.com/Narazaka/Just-Noticeable-Texture-Optimizer/releases/latest �
 
 ## Usage
 
-アバタールートに `Just-Noticeable Texture Optimizer` コンポーネントを Add Component し、設定する。
+アバタールートに `Just-Noticeable Texture Optimizer` コンポーネントを Add Component する。ビルド時に、着た状態を前後左右から描いて比べ、違いが気にならない大きさまでテクスチャを縮める。元のアセットは変更しない。
+
+- **Preset**: 違いへの厳しさ。`High` や `Ultra` ほど縮みにくい。子の GameObject にもコンポーネントを付けると、その下だけ変えられる
+- **Exclude List**: 縮めないテクスチャ。GameObject を入れると、その下の Renderer が使うテクスチャをすべて除外する
+- リップシンクに指定した顔のメッシュのテクスチャは縮めない
+- `Tools/Jnto/Proposal Window` で、ビルドせずに結果の目安を見られる。`Tools/Just-Noticeable Texture Optimizer/Report` で、直近のビルドの結果を見られる
+- 測った結果は `Library/Jnto` に保存され、変更が無ければ2回目からは描き直さない
 
 ## Changelog
 
