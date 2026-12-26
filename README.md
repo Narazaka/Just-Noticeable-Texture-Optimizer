@@ -22,6 +22,7 @@ https://github.com/Narazaka/Just-Noticeable-Texture-Optimizer/releases/latest �
 
 - **Preset**: 違いへの厳しさ。`High` や `Ultra` ほど縮みにくい。子の GameObject にもコンポーネントを付けると、その下だけ変えられる。布の質感を残したい服は `High` がよい
 - **Exclude List**: 縮めないテクスチャ。GameObject を入れると、その下の Renderer が使うテクスチャをすべて除外する
+- PC 向け。Android (Quest) や iOS 向けのビルドでは、圧縮済み (ASTC) のテクスチャは縮めない
 - リップシンクに指定した顔のメッシュのテクスチャは縮めない
 - `Tools/Jnto/Proposal Window` で、ビルドせずに結果の目安を見られる。`Tools/Just-Noticeable Texture Optimizer/Report` で、直近のビルドの結果を見られる
 - 測った結果は `Library/Jnto` に保存され、変更が無ければ2回目からは描き直さない

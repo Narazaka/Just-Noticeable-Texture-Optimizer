@@ -106,6 +106,12 @@ public class TextureShrinkerTests
         Assert.Greater(TextureShrinker.RawData(o).Distinct().Count(), 16);
     }
 
+    [TestCase(BuildTarget.StandaloneWindows64, TextureFormat.BC7)]
+    [TestCase(BuildTarget.Android, TextureFormat.RGBA32)]
+    [TestCase(BuildTarget.iOS, TextureFormat.RGBA32)]
+    public void Uncompressed_becomes_BC7_only_for_PC(BuildTarget target, TextureFormat expected)
+        => Assert.AreEqual(expected, TextureShrinker.OutputFormat(TextureFormat.RGBA32, 64, 64, target));
+
     [Test]
     public void Build_compresses_uncompressed_to_BC7()
     {

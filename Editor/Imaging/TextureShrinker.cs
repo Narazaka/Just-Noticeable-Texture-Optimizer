@@ -115,18 +115,21 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
             return Bytes(width, height, format ?? OutputFormat(t, width, height), Mathf.Max(1, t.mipmapCount - drop));
         }
 
-        /// <summary>形式を変えないときに出力する形式。無圧縮は BC7 にする。</summary>
+        /// <summary>形式を変えないときに出力する形式。PC 向けの無圧縮は BC7 にする。</summary>
         public static TextureFormat OutputFormat(Texture2D t, int width, int height)
+            => OutputFormat(t.format, width, height, EditorUserBuildSettings.activeBuildTarget);
+
+        internal static TextureFormat OutputFormat(TextureFormat format, int width, int height, BuildTarget target)
         {
-            switch (t.format)
+            switch (format)
             {
                 case TextureFormat.RGBA32:
                 case TextureFormat.ARGB32:
                 case TextureFormat.BGRA32:
                 case TextureFormat.RGB24:
-                    return width % 4 == 0 && height % 4 == 0 ? TextureFormat.BC7 : t.format;
+                    return width % 4 == 0 && height % 4 == 0 && BuildPipeline.GetBuildTargetGroup(target) == BuildTargetGroup.Standalone ? TextureFormat.BC7 : format;
                 default:
-                    return t.format;
+                    return format;
             }
         }
 
