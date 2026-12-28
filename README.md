@@ -29,6 +29,7 @@ https://github.com/Narazaka/Just-Noticeable-Texture-Optimizer/releases/latest „Å
 
 ## Changelog
 
+- 0.1.0-alpha.2: Fixed the build failing on uncompressed RGB24 textures.
 - 0.1.0-alpha.1: Reworked to choose texture sizes and formats by rendering the worn avatar and comparing the results. Settings other than the preset and the exclude list were removed.
 - 0.1.0-alpha.0: Initial alpha release.
 
