@@ -269,4 +269,13 @@ public class TextureShrinkerTests
         var o = Keep(TextureShrinker.Candidate(Noise(64, 64, TextureFormat.DXT1, mips), 2));
         Assert.AreEqual((16, 16), (o.width, o.height));
     }
+
+    [Test]
+    public void Candidate_accepts_formats_the_gpu_cannot_sample()
+    {
+        var t = Keep(new Texture2D(64, 64, TextureFormat.RGB24, true));
+        t.Apply();
+        var o = Keep(TextureShrinker.Candidate(t, 1));
+        Assert.AreEqual((32, 32), (o.width, o.height));
+    }
 }

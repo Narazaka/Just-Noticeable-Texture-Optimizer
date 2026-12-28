@@ -56,7 +56,7 @@ namespace Narazaka.VRChat.Jnto.Editor.Imaging
                 CopySampler(t, encoded);
                 return encoded;
             }
-            if (t.mipmapCount <= drop)
+            if (t.mipmapCount <= drop || !SystemInfo.IsFormatSupported(t.graphicsFormat, FormatUsage.Sample))
             {
                 var small = JntoShader.Downscale(t, w, h, RenderTextureFormat.ARGB32, ReadWrite(t));
                 var rt = new RenderTexture(new RenderTextureDescriptor(w, h, RenderTextureFormat.ARGB32, 0) { sRGB = t.isDataSRGB, useMipMap = true, autoGenerateMips = false });
